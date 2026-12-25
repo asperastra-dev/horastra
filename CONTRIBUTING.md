@@ -2,10 +2,18 @@
 
 Thank you for your interest in Horastra.
 
-**Bug reports and ideas are welcome.** [Open an issue](https://github.com/asperastra-dev/horastra/issues) and describe what happened, or what you would like to do and why. Please leave out personal tasks, API keys and other private data.
+## Bugs and ideas
 
-**Code is not accepted for now**, so please do not send pull requests or put patches into issues. The code of Horastra has one owner, which keeps it simple to change the license or to offer other licenses later. Your issue may still lead to a change: it will then be written from scratch.
+They are welcome. [Open an issue](https://github.com/asperastra-dev/horastra/issues) and describe what happened, or what you would like to do and why. Please leave out personal tasks, API keys and other private data.
 
-If this changes, this file will say how to contribute code and under which agreement.
+## Code
 
-You may change Horastra for yourself and share your version under the terms of the [license](LICENSE).
+Horastra is not an open source project: you can read its code and change it for yourself, but it has one owner, who may also offer it under other licenses, paid ones included.
+
+So code from others needs a separate written agreement, and that goes for small fixes too. **Please write first:** open an issue, say what you would like to change, and wait for an answer before you start. In the agreement you would keep the rights to your code and allow Asperastra to use it in every version of Horastra, also in paid ones and under other licenses.
+
+Without such an agreement a pull request cannot be merged. Please do not put code into issues either.
+
+## Your own version
+
+You may change Horastra for yourself and share your version for noncommercial purposes, under the terms of the [license](LICENSE).

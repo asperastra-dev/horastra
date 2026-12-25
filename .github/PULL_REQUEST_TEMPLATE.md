@@ -1,3 +1,7 @@
-Horastra does not accept code from outside for now, so this pull request will be closed without a review.
+Code from others needs a separate written agreement before it can be merged, and that goes for small fixes too. If we have not agreed on this change yet, please do not send it. [Open an issue](https://github.com/asperastra-dev/horastra/issues) first and describe what you would like to change.
 
-Please [open an issue](https://github.com/asperastra-dev/horastra/issues) instead and describe the bug or the idea in words. The reasons are in [CONTRIBUTING.md](https://github.com/asperastra-dev/horastra/blob/main/CONTRIBUTING.md).
+The reasons are in [CONTRIBUTING.md](https://github.com/asperastra-dev/horastra/blob/main/CONTRIBUTING.md).
+
+**The issue where we agreed on this:**
+
+**What it changes:**

@@ -63,10 +63,10 @@ sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 libnotify-bin
 
 ## Bugs and ideas
 
-Please [open an issue](https://github.com/asperastra-dev/horastra/issues). Code from outside is not accepted for now, [CONTRIBUTING.md](CONTRIBUTING.md) says why.
+Please [open an issue](https://github.com/asperastra-dev/horastra/issues). If you would like to change the code of Horastra itself, please write first: that needs a separate agreement, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE) with one addition. In short: use Horastra to plan your own time, also at work, read its code and change it for any noncommercial purpose. Selling it or making it part of a commercial product is not allowed.
+[PolyForm Noncommercial 1.0.0](LICENSE) with one addition. The code is public, but Horastra is not open source. In short: use Horastra to plan your own time, also at work, read its code and change it for any noncommercial purpose. Selling it or making it part of a commercial product is not allowed.
 
 The libraries in the app keep their own licenses. They are in `THIRD-PARTY-LICENSES.txt` in the folder of the installed app.

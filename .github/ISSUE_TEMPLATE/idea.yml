@@ -6,6 +6,6 @@ body:
     id: need
     attributes:
       label: What would you like to do, and why?
-      description: Please describe it in words. Code cannot be accepted for now, see CONTRIBUTING.md.
+      description: Please describe it in words, without code. If you would like to write the code yourself, say so. CONTRIBUTING.md tells how that works.
     validations:
       required: true
