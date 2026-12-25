@@ -1,0 +1,25 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you see? Leave out private tasks and API keys.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: The version is under Settings > General.
+      placeholder: Horastra 0.1.0, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: AI model
+      description: Only if it is about the assistant.
+      placeholder: qwen3.5:9b in Ollama

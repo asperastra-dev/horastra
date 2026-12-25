@@ -1,0 +1,99 @@
+"""New versions of the installed Windows app, taken from its GitHub releases."""
+import hashlib
+import http.client
+import json
+import logging
+import re
+import shutil
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from app.paths import DATA_DIR
+from app.version import RELEASES_URL, VERSION
+
+logger = logging.getLogger(__name__)
+
+DOWNLOAD_DIR = DATA_DIR / "updates"
+TIMEOUT = 20  # Without any data, not for the whole file
+CHUNK = 1024 * 1024
+TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+
+
+class UpdateError(Exception):
+    """Worded for the user."""
+
+
+@dataclass(frozen=True)
+class Update:
+    version: str
+    notes: str
+    url: str
+    sha256: str
+
+
+def _parse_version(tag: str) -> Optional[tuple[int, ...]]:
+    match = TAG.fullmatch(tag)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def _open(url: str, accept: str):
+    request = urllib.request.Request(
+        url, headers={"Accept": accept, "User-Agent": f"Horastra/{VERSION}"}
+    )
+    return urllib.request.urlopen(request, timeout=TIMEOUT)
+
+
+def _read_release(release: dict, version: tuple[int, ...]) -> Optional[Update]:
+    """None if the release has no installer, or no checksum to check it with."""
+    name = ".".join(map(str, version))
+    for asset in release["assets"]:
+        kind, _, checksum = (asset.get("digest") or "").partition(":")
+        if asset["name"].endswith(f"-Setup-{name}.exe") and kind == "sha256" and checksum:
+            return Update(name, release.get("body") or "", asset["browser_download_url"], checksum)
+    return None
+
+
+def find_update() -> Optional[Update]:
+    """The newest version, if it is newer than this one."""
+    try:
+        with _open(RELEASES_URL, "application/vnd.github+json") as response:
+            releases = json.load(response)
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        logger.warning("Cannot look for updates: %s", exc)
+        raise UpdateError("Cannot look for updates. Check your internet connection.") from exc
+
+    current = _parse_version(VERSION)
+    newest, update = current, None
+    for release in releases:
+        version = _parse_version(release["tag_name"])
+        # Until 1.0 every version may be a trial one
+        is_wanted = not release["draft"] and (not release["prerelease"] or current < (1, 0, 0))
+        if version and version > newest and is_wanted and (found := _read_release(release, version)):
+            newest, update = version, found
+    return update
+
+
+def download(update: Update) -> Path:
+    """Get the installer and make sure that it is the published one."""
+    path = DOWNLOAD_DIR / f"Setup-{update.version}.exe"
+    checksum = hashlib.sha256()
+    try:
+        DOWNLOAD_DIR.mkdir(exist_ok=True)
+        with _open(update.url, "application/octet-stream") as response, open(path, "wb") as file:
+            while chunk := response.read(CHUNK):
+                checksum.update(chunk)
+                file.write(chunk)
+    except (OSError, http.client.HTTPException) as exc:
+        logger.warning("Cannot download %s: %s", update.url, exc)
+        raise UpdateError("Cannot download the update. Try again later.") from exc
+    if checksum.hexdigest() != update.sha256.lower():
+        logger.error("Wrong checksum of %s", update.url)
+        delete_downloads()
+        raise UpdateError("The downloaded update is damaged, so it was not installed. Try again later.")
+    return path
+
+
+def delete_downloads() -> None:
+    shutil.rmtree(DOWNLOAD_DIR, ignore_errors=True)

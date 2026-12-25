@@ -1,0 +1,123 @@
+/* Panel: looks like an instrument panel, with muted colors and small corners. */
+:root[data-design='panel'] {
+	--font: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+	--font-numeric: 'IBM Plex Mono', Consolas, monospace;
+	--page: #dcdbd5;
+	--text: #1c1c1a;
+	--surface: #f3f2ee;
+	--sidebar: #f3f2ee;
+	--off-hours: #e6e5df;
+	--on-accent: #f3f2ee;
+	--control: #1c1c1a;
+	--focus: #1557c0;
+	--now: #e4500c;
+	--over: #a3121f;
+	--dial-off: #8b8a82;
+	--scroll-track: transparent;
+	--scroll-thumb: #a9a8a0;
+	--scroll-thumb-hover: #8b8a82;
+	--radius-md: 3px;
+	--radius-lg: 3px;
+	--radius-xl: 4px;
+	--radius-2xl: 4px;
+	--radius-day: 3px;
+
+	--slate-50: 243 242 238;
+	--slate-100: 230 229 223;
+	--slate-200: 207 206 199;
+	--slate-300: 139 138 130;
+	--slate-400: 118 117 109;
+	--slate-500: 92 91 85;
+	--slate-600: 92 91 85;
+	--slate-700: 56 56 52;
+	--slate-800: 42 42 39;
+	--slate-900: 28 28 26;
+	--slate-950: 18 18 17;
+
+	/* Buttons are ink, orange is kept for what happens now */
+	--accent-50: 230 229 223;
+	--accent-100: 220 219 213;
+	--accent-200: 207 206 199;
+	--accent-300: 139 138 130;
+	--accent-400: 92 91 85;
+	--accent-500: 28 28 26;
+	--accent-600: 28 28 26;
+	--accent-700: 28 28 26;
+	--accent-800: 56 56 52;
+	--accent-900: 28 28 26;
+	--accent-950: 28 28 26;
+}
+
+:root[data-design='panel'].dark {
+	--page: #121211;
+	--text: #eeede7;
+	--surface: #1f1f1d;
+	--sidebar: #1f1f1d;
+	--off-hours: #181817;
+	--on-accent: #121211;
+	--control: #eeede7;
+	--focus: #7fb0ff;
+	--now: #ff7434;
+	--over: #ff3b4e;
+	--dial-off: #6d6c65;
+	--scroll-thumb: #4b4a45;
+	--scroll-thumb-hover: #6d6c65;
+
+	--slate-100: 238 237 231;
+	--slate-200: 222 221 214;
+	--slate-300: 201 200 192;
+	--slate-400: 165 164 156;
+	--slate-500: 145 144 136;
+	--slate-600: 109 108 101;
+	--slate-700: 63 63 58;
+	--slate-800: 47 47 43;
+	--slate-900: 31 31 29;
+
+	--accent-100: 238 237 231;
+	--accent-200: 238 237 231;
+	--accent-300: 222 221 214;
+	--accent-400: 238 237 231;
+	--accent-500: 238 237 231;
+	--accent-600: 238 237 231;
+	--accent-700: 238 237 231;
+	--accent-800: 207 206 199;
+	--accent-900: 88 87 81;
+	--accent-950: 58 58 53;
+}
+
+/* Panels lie on the page with a gap between them */
+[data-design='panel'] .app-header { border: 0; }
+[data-design='panel'] .app-main { gap: 12px; padding: 0 12px 12px; }
+[data-design='panel'] .app-panel { overflow: hidden; border: 0; border-radius: 4px; background: var(--surface); }
+/* The handle must stay whole, so its panel does not cut it */
+[data-design='panel'] .app-panel:has(> [role='separator']) { overflow: visible; }
+[data-design='panel'] .bg-white { background-color: var(--surface); }
+[data-design='panel'] ::placeholder { color: rgb(var(--slate-500)); }
+/* Edges of fields and buttons stand out more than the fills of the same shade */
+[data-design='panel'].dark :is(.border-slate-700, .dark\:border-slate-700) { border-color: #6d6c65; }
+
+/* Blocks of tasks */
+[data-design='panel'] :is(.task-1, .task-2, .task-3, .task-4, .task-5, .task-fixed) { color: #1c1c1a; }
+[data-design='panel'] .task-fixed { background: #cfcec7; border-color: #1c1c1a; }
+[data-design='panel'] .task-1 { background: #ccd8df; border-color: #41657c; }
+[data-design='panel'] .task-2 { background: #e8d8a9; border-color: #93690c; }
+[data-design='panel'] .task-3 { background: #dccfe0; border-color: #755180; }
+[data-design='panel'] .task-4 { background: #d5dcb8; border-color: #5d6f22; }
+[data-design='panel'] .task-5 { background: #ebcdc4; border-color: #9a4331; }
+[data-design='panel'].dark :is(.task-1, .task-2, .task-3, .task-4, .task-5, .task-fixed) { color: #eeede7; }
+[data-design='panel'].dark .task-fixed { background: #3b3b37; border-color: #a5a49c; }
+[data-design='panel'].dark .task-1 { background: #263743; border-color: #7fa6bf; }
+[data-design='panel'].dark .task-2 { background: #433618; border-color: #d0a648; }
+[data-design='panel'].dark .task-3 { background: #3b2d41; border-color: #b492be; }
+[data-design='panel'].dark .task-4 { background: #333a1d; border-color: #a5b660; }
+[data-design='panel'].dark .task-5 { background: #482a22; border-color: #dd8069; }
+[data-design='panel'] .task-preview { background: var(--surface); border-color: var(--now); color: var(--text); }
+
+/* Nine bars for how full a day is, see DayDial.tsx */
+.dial { display: flex; gap: 6px; height: 12px; }
+.dial > i { width: 5px; background: var(--dial-off); }
+.dial > i.on { background: var(--now); }
+.dial > i.over { height: 16px; margin-top: -4px; background: var(--over); }
+
+[data-design='panel'] .custom-scrollbar::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+[data-design='panel'] .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
