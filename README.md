@@ -2,7 +2,7 @@
 
 A weekly planner with an AI assistant. Describe what you need in plain words, look at the changes the assistant proposes, and apply the ones you like.
 
-![A week in Horastra with tasks of several colors](docs/images/week.png)
+![A week in Horastra: tasks in several colors, bars that show how full each day is, and the backlog](docs/images/week.png)
 
 Your tasks stay on your computer: there is no account and nothing is collected. The assistant works with a model on your own computer, or with a cloud one if you add its key.
 
@@ -16,7 +16,7 @@ Your tasks stay on your computer: there is no account and nothing is collected. 
 - **Memory.** The assistant can remember lasting facts, such as when you study best. It suggests a note and you confirm it.
 - **Recurring and fixed tasks.** Daily and weekly tasks, and tasks that neither dragging nor the AI can move.
 - **Reminders.** The app waits next to the clock and tells you in time, for each task as early as you like.
-- **Two designs,** Classic and Panel, each in light and dark.
+- **Two designs,** Panel with bars that show how full each day is, and the plainer Classic, each in light and dark.
 - **Export and import** of everything as a JSON file.
 
 ## Download

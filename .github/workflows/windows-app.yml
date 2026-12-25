@@ -131,4 +131,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: >
           gh release create "$GITHUB_REF_NAME" Horastra-Setup-*.exe
-          --draft --prerelease --verify-tag --generate-notes --title "Horastra ${GITHUB_REF_NAME#v}"
+          --draft --verify-tag --generate-notes --title "Horastra ${GITHUB_REF_NAME#v}"

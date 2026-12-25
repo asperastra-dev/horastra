@@ -1,13 +1,13 @@
 /** To add a design: list it here and set its variables in a CSS file like panel.css.
  * Each one has a light and a dark side. */
 export const DESIGNS = [
-  { value: 'classic', label: 'Classic' },
   { value: 'panel', label: 'Panel' },
+  { value: 'classic', label: 'Classic' },
 ] as const
 
 export type Design = (typeof DESIGNS)[number]['value']
 
-export const DEFAULT_DESIGN: Design = 'classic'
+export const DEFAULT_DESIGN: Design = 'panel'
 
 /** A design from another version of the app falls back to the default. */
 export const knownDesign = (design: string): Design =>

@@ -96,6 +96,9 @@
 /* Edges of fields and buttons stand out more than the fills of the same shade */
 [data-design='panel'].dark :is(.border-slate-700, .dark\:border-slate-700) { border-color: #6d6c65; }
 
+/* The usual green is too pale on this background */
+[data-design='panel']:not(.dark) .text-green-600 { color: #2f6b3a; }
+
 /* Blocks of tasks */
 [data-design='panel'] :is(.task-1, .task-2, .task-3, .task-4, .task-5, .task-fixed) { color: #1c1c1a; }
 [data-design='panel'] .task-fixed { background: #cfcec7; border-color: #1c1c1a; }
