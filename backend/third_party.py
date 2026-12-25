@@ -7,7 +7,9 @@ keeping our own license, so somebody has to look first.
 """
 import json
 import re
+import subprocess
 import sys
+import sysconfig
 from importlib import metadata
 from pathlib import Path
 from typing import Iterable
@@ -22,6 +24,16 @@ COPYLEFT = re.compile(r"GPL|General Public License", re.IGNORECASE)
 PACKERS = {"pyinstaller", "pyinstaller-hooks-contrib"}
 # Its styles are part of the built page, although npm lists it as a tool
 BUNDLED_TOOLS = {"node_modules/tailwindcss"}
+# Under the LGPL, which licenses/qt.txt takes care of
+QT_PACKAGES = {
+    "pyside6", "pyside6-addons", "pyside6-essentials", "pyside6-pdf", "pyside6-webengine", "shiboken6",
+}
+# Ubuntu packages with libraries that may be in the app for Linux, without the number at the end.
+# Look at the license of a new one before adding it: GPL-like ones are not for this list
+UBUNTU_PACKAGES = re.compile(
+    r"libbrotli|libbz2-|libffi|liblzma|libnspr|libnss|libsqlite3-|libssl|libuuid|libxcb-[a-z-]+"
+    r"|libxcomposite|libxdamage|libxext|libxfixes|libxi|libxkbcommon(-x11-)?|libxkbfile|libxrandr|libxrender|libxtst|libzstd"
+)
 LINE = "=" * 80
 
 
@@ -122,21 +134,76 @@ def _format(title: str, kind: str, texts: list[str]) -> str:
     return f"{LINE}\n{title}\nLicense: {kind}\n{LINE}\n\n{body}\n"
 
 
+def _read_text(name: str) -> str:
+    return (OWN_TEXTS_DIR / name).read_text(encoding="utf-8")
+
+
+def _read_qt(version: str) -> str:
+    texts = [_read_text("qt.txt").replace("{version}", version), _read_text("lgpl-3.0.txt"), _read_text("gpl-3.0.txt")]
+    return _format("Qt and PySide6", "LGPL-3.0-only", texts)
+
+
+def find_ubuntu_package(file: Path) -> str:
+    """The package that has put this library on the computer."""
+    # Ubuntu has joined /lib with /usr/lib, but its list of files may have either of them
+    path = str(file)
+    other = path.removeprefix("/usr") if path.startswith("/usr/") else f"/usr{path}"
+    for name in (path, other):
+        result = subprocess.run(["dpkg-query", "--search", name], capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout.split(":")[0]
+    raise RuntimeError(f"No package of Ubuntu has {file}, so its license is unknown")
+
+
+def _read_ubuntu_packages(files: Iterable[str]) -> list[str]:
+    """The licenses of the libraries that the Linux app takes from the computer that builds it."""
+    own_dirs = [Path(sys.prefix).resolve(), BACKEND_DIR.parent]
+    if sys.base_prefix != "/usr":
+        own_dirs.append(Path(sys.base_prefix).resolve())
+    packages = set()
+    for file in {Path(file) for file in files if file}:
+        # The license of Python covers its own modules
+        if file.is_absolute() and ".so" in file.name and "python3" not in str(file):
+            if not any(file.resolve().is_relative_to(folder) for folder in own_dirs):
+                packages.add(find_ubuntu_package(file))
+    result = []
+    for name in sorted(packages):
+        if not re.fullmatch(rf"({UBUNTU_PACKAGES.pattern})[\d.]*(t64)?", name):
+            raise RuntimeError(f"Check whether the app may contain {name}, then add it to UBUNTU_PACKAGES")
+        text = Path(f"/usr/share/doc/{name}/copyright").read_text(encoding="utf-8", errors="replace")
+        result.append(_format(f"{name} from Ubuntu", "see below", [text]))
+    return result
+
+
+def _read_python_license() -> str:
+    # The Python for Windows has it here, with the licenses of OpenSSL, SQLite and others in it
+    path = Path(sys.base_prefix) / "LICENSE.txt"
+    if sys.platform != "win32":
+        path = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
 def make_notices(files: Iterable[str]) -> str:
     """One text with all licenses. The files are those that PyInstaller has packed."""
+    files = list(files)
     packages = find_packages(files)
     # Its starter is in every packed app, but not among the files
     if "pyinstaller" not in map(_name, packages):
         packages.append(metadata.distribution("pyinstaller"))
-    # The Python for Windows has it here, with the licenses of OpenSSL, SQLite and others in it
-    python_text = (Path(sys.base_prefix) / "LICENSE.txt").read_text(encoding="utf-8", errors="replace")
-    webview_text = (OWN_TEXTS_DIR / "webview2.txt").read_text(encoding="utf-8")
+    if sys.platform == "win32":
+        system_parts = [_format("Microsoft Edge WebView2 SDK", "BSD-3-Clause", [_read_text("webview2.txt")])]
+    else:
+        system_parts = [
+            _format("AppImage runtime", "MIT and others", [_read_text("appimage-runtime.txt")]),
+            _read_qt(metadata.version("pyside6")),
+            *_read_ubuntu_packages(files),
+        ]
     parts = [
         "Horastra contains the software below. Each part keeps its own license,\n"
         "and the license of Horastra does not change it.\n",
-        _format(f"Python {sys.version.split()[0]}", "PSF-2.0 and others", [python_text]),
-        _format("Microsoft Edge WebView2 SDK", "BSD-3-Clause", [webview_text]),
-        *map(_read_package, packages),
+        _format(f"Python {sys.version.split()[0]}", "PSF-2.0 and others", [_read_python_license()]),
+        *system_parts,
+        *(_read_package(package) for package in packages if _name(package) not in QT_PACKAGES),
         *_read_npm_packages(),
     ]
     return "\n".join(parts)

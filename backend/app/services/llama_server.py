@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.paths import DATA_DIR
+from app.system_env import CLEAN_ENV
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,7 @@ class LlamaServer:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 cwd=Path(server_path).parent,  # Its libraries are there
+                env=CLEAN_ENV,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         if os.name == "nt":

@@ -1,10 +1,11 @@
-"""New versions of the installed Windows app, taken from its GitHub releases."""
+"""New versions of the packed app, taken from its GitHub releases."""
 import hashlib
 import http.client
 import json
 import logging
 import re
 import shutil
+import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 DOWNLOAD_DIR = DATA_DIR / "updates"
 TIMEOUT = 20  # Without any data, not for the whole file
 CHUNK = 1024 * 1024
+IS_WINDOWS = sys.platform == "win32"
 TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
 
@@ -46,11 +48,13 @@ def _open(url: str, accept: str):
 
 
 def _read_release(release: dict, version: tuple[int, ...]) -> Optional[Update]:
-    """None if the release has no installer, or no checksum to check it with."""
+    """None if the release has no file for this system, or no checksum to check it with."""
     name = ".".join(map(str, version))
+    # The name for Linux has no version, because an update keeps the name of the file
+    ending = f"-Setup-{name}.exe" if IS_WINDOWS else "-x86_64.AppImage"
     for asset in release["assets"]:
         kind, _, checksum = (asset.get("digest") or "").partition(":")
-        if asset["name"].endswith(f"-Setup-{name}.exe") and kind == "sha256" and checksum:
+        if asset["name"].endswith(ending) and kind == "sha256" and checksum:
             return Update(name, release.get("body") or "", asset["browser_download_url"], checksum)
     return None
 
@@ -76,8 +80,8 @@ def find_update() -> Optional[Update]:
 
 
 def download(update: Update) -> Path:
-    """Get the installer and make sure that it is the published one."""
-    path = DOWNLOAD_DIR / f"Setup-{update.version}.exe"
+    """Get the new version and make sure that it is the published one."""
+    path = DOWNLOAD_DIR / f"Setup-{update.version}{'.exe' if IS_WINDOWS else ''}"
     checksum = hashlib.sha256()
     try:
         DOWNLOAD_DIR.mkdir(exist_ok=True)
@@ -93,6 +97,20 @@ def download(update: Update) -> Path:
         delete_downloads()
         raise UpdateError("The downloaded update is damaged, so it was not installed. Try again later.")
     return path
+
+
+def replace_file(path: Path, new: Path) -> None:
+    """Put the new version in the place of the running one, which can go on until it is closed."""
+    # First next to it: only there the change happens in one step, so a failure leaves the old file whole
+    copy = path.with_name(f".{path.name}.new")
+    try:
+        shutil.copyfile(new, copy)
+        copy.chmod(path.stat().st_mode | 0o100)
+        copy.replace(path)
+    except OSError as exc:
+        logger.warning("Cannot replace %s: %s", path, exc)
+        copy.unlink(missing_ok=True)
+        raise UpdateError(f"Cannot write to {path.parent}. Move the app to a folder of yours and try again.") from exc
 
 
 def delete_downloads() -> None:

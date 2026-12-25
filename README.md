@@ -6,7 +6,7 @@ A weekly planner with an AI assistant. Describe what you need in plain words, lo
 
 Your tasks stay on your computer: there is no account and nothing is collected. The assistant works with a model on your own computer, or with a cloud one if you add its key.
 
-> Horastra is a beta for Windows. On Linux it runs from the source code. If something does not work, please [open an issue](https://github.com/asperastra-dev/horastra/issues).
+> Horastra is a beta for Windows and Linux. If something does not work, please [open an issue](https://github.com/asperastra-dev/horastra/issues).
 
 ## What it does
 
@@ -21,14 +21,30 @@ Your tasks stay on your computer: there is no account and nothing is collected. 
 
 ## Download
 
-Get `Horastra-Setup-….exe` from the [releases](https://github.com/asperastra-dev/horastra/releases). It is for 64-bit Windows 10 and 11 and needs no administrator rights.
+Get Horastra from the [releases](https://github.com/asperastra-dev/horastra/releases). It looks for a newer version once a day and installs it when you agree. You can switch that off under **Settings > General**.
+
+### Windows
+
+`Horastra-Setup-….exe` is for 64-bit Windows 10 and 11 and needs no administrator rights.
 
 The installer is not signed with a paid certificate, so Windows may warn you the first time. When SmartScreen says that it protected your PC, choose **More info**, then **Run anyway**.
 
-- Horastra looks for a newer version once a day and installs it when you agree. You can switch that off under **Settings > General**.
 - Closing the window leaves the app next to the clock. Right-click its icon to quit.
 - The window needs the Microsoft Edge WebView2 runtime, which Windows 11 already has. The installer tells you if it is missing.
 - Remove the app under **Windows Settings > Apps**. It asks whether to delete your data too.
+
+### Linux
+
+`Horastra-x86_64.AppImage` is one file with everything in it, for 64-bit systems from 2022 or newer, such as Ubuntu 22.04, Debian 12 and Fedora 36. Put it into a folder of yours, allow it to run and open it:
+
+```bash
+chmod +x Horastra-x86_64.AppImage
+./Horastra-x86_64.AppImage
+```
+
+- If it says that FUSE is missing, install `fuse3` with your package manager, or add `--appimage-extract-and-run` to the command.
+- Reminders come only while the window is open. There is no tray icon and no autostart yet.
+- To remove the app, delete the file. Your data is in `~/.local/share/horastra`.
 
 ## The AI model
 
@@ -57,9 +73,8 @@ sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 libnotify-bin
 ```
 
 - Without the GTK packages (`python3-gi`, `gir1.2-webkit2-4.1`) the script downloads Qt instead, which is much larger.
-- On Linux reminders come only while the window is open. There is no tray icon and no autostart yet.
 
-[docs/development.md](docs/development.md) explains the installer, the server without a window, the tests and the releases.
+[docs/development.md](docs/development.md) explains the installer, the AppImage, the server without a window, the tests and the releases.
 
 ## Bugs and ideas
 
@@ -69,4 +84,4 @@ Please [open an issue](https://github.com/asperastra-dev/horastra/issues). If yo
 
 [PolyForm Noncommercial 1.0.0](LICENSE) with one addition. The code is public, but Horastra is not open source. In short: use Horastra to plan your own time, also at work, read its code and change it for any noncommercial purpose. Selling it or making it part of a commercial product is not allowed.
 
-The libraries in the app keep their own licenses. They are in `THIRD-PARTY-LICENSES.txt` in the folder of the installed app.
+The libraries in the app keep their own licenses. They are in `THIRD-PARTY-LICENSES.txt` in the folder of the installed app. On Linux, `./Horastra-x86_64.AppImage --appimage-extract` unpacks that folder.

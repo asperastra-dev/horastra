@@ -1,4 +1,4 @@
-name: Windows app
+name: Desktop app
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -115,8 +115,79 @@ jobs:
           path: backend/dist/Horastra-Setup-*.exe
           retention-days: 30
 
+  linux:
+    # The app runs only on systems that are at least as new as the one that built it
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install the libraries that go into the app
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy binutils squashfs-tools libnss3 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xkb1 libxcomposite1 \
+            libxdamage1 libxkbcommon-x11-0 libxkbfile1 libxrandr2 libxtst6 libasound2 libegl1
+      - run: ./build-linux.sh
+      - name: Show the licenses
+        run: grep "^License:" -B 1 backend/dist/Horastra/THIRD-PARTY-LICENSES.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Horastra-Linux
+          path: backend/dist/Horastra-x86_64.AppImage
+          compression-level: 0
+          retention-days: 30
+
+  linux-check:
+    needs: linux
+    # Newer than the one that built it, and it does not let unknown programs use a sandbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Horastra-Linux
+      - name: Start the app and check it
+        env:
+          SCHEDULER_DATA_DIR: ${{ runner.temp }}/scheduler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb openbox imagemagick libegl1 libasound2t64
+          chmod +x Horastra-x86_64.AppImage
+          export DISPLAY=:7
+          Xvfb :7 -screen 0 1400x900x24 &
+          sleep 2
+          openbox &
+          ./Horastra-x86_64.AppImage &
+          url=http://127.0.0.1:27822
+          for i in {1..60}; do curl -sf "$url/api/health" && break; sleep 1; done
+          sleep 10
+          import -window root "$RUNNER_TEMP/screenshot.png"
+          cat "$SCHEDULER_DATA_DIR/app.log"
+          curl -sf "$url/" | grep -q 'id="root"'
+          # The page in the window loads the calendar on its own
+          grep -q "GET /api/calendar/week" "$SCHEDULER_DATA_DIR/app.log"
+          ./Horastra-x86_64.AppImage --quit
+          sleep 2
+          ! curl -s "$url/api/health"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-linux
+          path: ${{ runner.temp }}/screenshot.png
+          retention-days: 7
+
   draft:
-    needs: build
+    needs: [windows, linux-check]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -124,11 +195,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: Horastra-Windows
+          pattern: Horastra-*
+          merge-multiple: true
       - name: Make a draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >
-          gh release create "$GITHUB_REF_NAME" Horastra-Setup-*.exe
+          gh release create "$GITHUB_REF_NAME" Horastra-Setup-*.exe Horastra-x86_64.AppImage
           --draft --verify-tag --generate-notes --title "Horastra ${GITHUB_REF_NAME#v}"

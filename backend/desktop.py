@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from app.system_env import CLEAN_ENV
+
 APP_NAME = "Horastra"
 HOST = "127.0.0.1"
 # Always the same: a second launch finds the first one by it, and the page keeps its
@@ -37,8 +39,7 @@ REMINDER_PERIOD = 15
 COMMAND_HEADER = "X-Horastra-Command"
 IS_WINDOWS = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")
-# For the installer of an update, without what the app and its packing add below
-CLEAN_ENV = {name: value for name, value in os.environ.items() if not name.startswith("_PYI_")}
+IS_PACKED = getattr(sys, "frozen", False)
 
 
 def get_data_dir() -> Path:
@@ -51,7 +52,7 @@ def get_data_dir() -> Path:
 
 
 def get_frontend_dir() -> Path:
-    if getattr(sys, "frozen", False):
+    if IS_PACKED:
         return BACKEND_DIR / "frontend"
     return BACKEND_DIR.parent / "frontend" / "dist"
 
@@ -208,7 +209,7 @@ def watch_reminders(notify: Callable[[str, str], None]) -> None:
 def notify_on_linux(title: str, text: str) -> None:
     # Everything after -- is text, even if a task starts with a dash
     command = ["notify-send", "--app-name", APP_NAME, "--", title, text]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10, env=CLEAN_ENV)
     if result.returncode:
         logging.error("Cannot show a reminder: %s", result.stderr.strip())
 
@@ -248,11 +249,16 @@ def delete_keys() -> None:
 
 
 def get_update_functions() -> list[Callable]:
-    """What the page needs for updates. Only the installed Windows app can update itself."""
+    """What the page needs for updates. Only the packed app can update itself."""
     from app.services import updates
 
     updates.delete_downloads()
-    can_update = IS_WINDOWS and getattr(sys, "frozen", False) and bool(updates.RELEASES_URL)
+    appimage = None
+    if IS_LINUX and IS_PACKED:
+        from linux_desktop import get_appimage
+
+        appimage = get_appimage()
+    can_update = bool(updates.RELEASES_URL and (appimage or IS_WINDOWS and IS_PACKED))
     found: updates.Update | None = None
 
     def get_version() -> dict:
@@ -264,7 +270,12 @@ def get_update_functions() -> list[Callable]:
         return found and {"version": found.version, "current": updates.VERSION, "notes": found.notes}
 
     def install_update() -> None:
-        if found:
+        if found and appimage:
+            from linux_desktop import restart
+
+            updates.replace_file(appimage, updates.download(found))
+            restart(appimage)
+        elif found:
             setup = updates.download(found)
             # It closes this app, see installer.iss
             try:
@@ -277,6 +288,10 @@ def get_update_functions() -> list[Callable]:
 
 
 def main() -> None:
+    if IS_LINUX and IS_PACKED:
+        import linux_desktop
+
+        linux_desktop.prepare(APP_NAME)
     if "--quit" in sys.argv:
         close_running()
         return
@@ -341,8 +356,11 @@ def main() -> None:
     def toggle_fullscreen() -> None:
         nonlocal is_fullscreen, was_maximized
         if not is_fullscreen:
-            was_maximized = str(getattr(window.native, "WindowState", "")) == "Maximized"
-            if was_maximized:
+            if IS_WINDOWS:
+                was_maximized = str(window.native.WindowState) == "Maximized"
+            else:
+                was_maximized = getattr(window.native, "isMaximized", bool)()  # Only Qt has it
+            if was_maximized and IS_WINDOWS:
                 # Leaving full screen brings back a normal window with the bounds from now
                 window.restore()
         window.toggle_fullscreen()

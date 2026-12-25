@@ -49,7 +49,7 @@ export const isDesktop = (): boolean => Boolean(window.pywebview?.api)
 export const getAutostart = async (): Promise<boolean | null> =>
   (await window.pywebview?.api?.get_autostart?.()) ?? null
 
-/** Only the installed Windows app can update itself. Null in a browser. */
+/** Only the packed app can update itself. Null in a browser. */
 export const getVersion = async (): Promise<AppVersion | null> =>
   (await window.pywebview?.api?.get_version?.()) ?? null
 

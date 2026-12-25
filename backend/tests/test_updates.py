@@ -11,9 +11,12 @@ SHA = hashlib.sha256(FILE).hexdigest()
 
 
 def release(tag, digest=f"sha256:{SHA}", **fields):
-    name = f"Horastra-Setup-{tag.removeprefix('v')}.exe"
-    asset = {"name": name, "digest": digest, "browser_download_url": f"https://example.invalid/{name}"}
-    return {"tag_name": tag, "draft": False, "prerelease": False, "body": "New", "assets": [asset], **fields}
+    names = [f"Horastra-Setup-{tag.removeprefix('v')}.exe", "Horastra-x86_64.AppImage"]
+    assets = [
+        {"name": name, "digest": digest, "browser_download_url": f"https://example.invalid/{name}"}
+        for name in names
+    ]
+    return {"tag_name": tag, "draft": False, "prerelease": False, "body": "New", "assets": assets, **fields}
 
 
 @pytest.fixture
@@ -35,6 +38,35 @@ def web(monkeypatch, tmp_path):
 def test_newest_version_is_found(web):
     web["releases"] = [release("v0.9.1"), release("v0.10.0"), release("v0.8.0")]
     assert updates.find_update().version == "0.10.0"
+
+
+@pytest.mark.parametrize("is_windows, ending", [(True, "-Setup-1.0.0.exe"), (False, "-x86_64.AppImage")])
+def test_every_system_gets_its_own_file(web, monkeypatch, is_windows, ending):
+    monkeypatch.setattr(updates, "IS_WINDOWS", is_windows)
+    web["releases"] = [release("v1.0.0")]
+    assert updates.find_update().url.endswith(ending)
+    del web["releases"][0]["assets"][0 if is_windows else 1]
+    assert updates.find_update() is None
+
+
+def test_new_file_takes_the_place_of_the_old_one(tmp_path):
+    old, new = tmp_path / "Horastra.AppImage", tmp_path / "new"
+    old.write_bytes(b"old")
+    new.write_bytes(b"new")
+    updates.replace_file(old, new)
+    assert old.read_bytes() == b"new"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["Horastra.AppImage", "new"]
+    if not updates.IS_WINDOWS:
+        assert old.stat().st_mode & 0o100
+
+
+def test_failed_replacement_keeps_the_old_file(tmp_path):
+    old = tmp_path / "Horastra.AppImage"
+    old.write_bytes(b"old")
+    with pytest.raises(updates.UpdateError, match="Cannot write"):
+        updates.replace_file(old, tmp_path / "missing")
+    assert [path.name for path in tmp_path.iterdir()] == ["Horastra.AppImage"]
+    assert old.read_bytes() == b"old"
 
 
 def test_nothing_newer(web):

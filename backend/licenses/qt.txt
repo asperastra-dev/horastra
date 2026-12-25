@@ -1,0 +1,14 @@
+Horastra for Linux shows its window with Qt and PySide6, version {version}, (c) The Qt Company Ltd.
+and other contributors. They are used under the GNU Lesser General Public License, version 3,
+which follows below together with the GNU General Public License that it builds on.
+
+- They are not changed. The source is at https://download.qt.io/official_releases/qt/ and
+  https://download.qt.io/official_releases/QtForPython/pyside6/ in the folders of this version.
+- They are separate files in _internal/PySide6 and _internal/shiboken6, so you may replace them with
+  your own versions. "Horastra-x86_64.AppImage --appimage-extract" unpacks the app into a folder,
+  where AppRun starts it.
+- The license of Horastra does not limit your rights to change these libraries, nor to reverse
+  engineer Horastra for finding errors in such changes.
+- Qt contains software of others, such as Chromium. The list with the licenses is at
+  https://doc.qt.io/qt-6/licenses-used-in-qt.html and
+  https://doc.qt.io/qt-6/qtwebengine-licensing.html
