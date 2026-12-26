@@ -10,12 +10,16 @@ FILE = b"installer" * 1000
 SHA = hashlib.sha256(FILE).hexdigest()
 
 
+LICENSE_SHA = hashlib.sha256(b"Terms\n").hexdigest()
+
+
 def release(tag, digest=f"sha256:{SHA}", **fields):
     names = [f"Horastra-Setup-{tag.removeprefix('v')}.exe", "Horastra-x86_64.AppImage"]
     assets = [
         {"name": name, "digest": digest, "browser_download_url": f"https://example.invalid/{name}"}
         for name in names
     ]
+    assets.append({"name": "LICENSE", "digest": f"sha256:{LICENSE_SHA}", "browser_download_url": ""})
     return {"tag_name": tag, "draft": False, "prerelease": False, "body": "New", "assets": assets, **fields}
 
 
@@ -47,6 +51,25 @@ def test_every_system_gets_its_own_file(web, monkeypatch, is_windows, ending):
     assert updates.find_update().url.endswith(ending)
     del web["releases"][0]["assets"][0 if is_windows else 1]
     assert updates.find_update() is None
+
+
+@pytest.mark.parametrize("own", [b"Terms\n", b"Terms\r\n"])
+def test_user_is_asked_only_about_a_new_license(web, monkeypatch, tmp_path, own):
+    monkeypatch.setattr(updates.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(updates.sys, "executable", str(tmp_path / "Horastra"))
+    web["releases"] = [release("v1.0.0")]
+    assert updates.find_update().has_new_license  # This copy has lost its own
+
+    (tmp_path / "LICENSE.txt").write_bytes(own)
+    assert not updates.find_update().has_new_license
+    web["releases"][0]["assets"][-1]["digest"] = "sha256:" + "0" * 64
+    assert updates.find_update().has_new_license
+    del web["releases"][0]["assets"][-1]
+    assert updates.find_update().has_new_license
+
+
+def test_license_from_source_is_found():
+    assert updates._get_license_checksum()
 
 
 def test_new_file_takes_the_place_of_the_old_one(tmp_path):

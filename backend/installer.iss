@@ -12,6 +12,8 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Asperastra
 VersionInfoVersion={#AppVersion}
+; Asks to accept it. An update does not show this page, the app itself asks when the license is new
+LicenseFile=..\LICENSE
 ; For the current user only, so no administrator rights are needed
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\{#AppName}

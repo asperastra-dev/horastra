@@ -262,12 +262,22 @@ def get_update_functions() -> list[Callable]:
     found: updates.Update | None = None
 
     def get_version() -> dict:
-        return {"version": updates.VERSION, "can_update": can_update}
+        return {
+            "version": updates.VERSION,
+            "can_update": can_update,
+            "license_url": updates.get_license_url(updates.VERSION),
+        }
 
     def find_update() -> dict | None:
         nonlocal found
         found = updates.find_update() if can_update else None
-        return found and {"version": found.version, "current": updates.VERSION, "notes": found.notes}
+        return found and {
+            "version": found.version,
+            "current": updates.VERSION,
+            "notes": found.notes,
+            "license_url": updates.get_license_url(found.version),
+            "has_new_license": found.has_new_license,
+        }
 
     def install_update() -> None:
         if found and appimage:

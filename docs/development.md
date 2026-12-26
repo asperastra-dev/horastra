@@ -67,6 +67,12 @@ The window is Qt. `backend/linux_packing.py` leaves out the parts of Qt that the
 
 1. Raise `VERSION` in `backend/app/version.py` and commit it. The exe, the installer and the look for updates use it.
 2. Push a tag with the same version, for example `git tag v0.2.0` and `git push origin v0.2.0`.
-3. The workflow makes a draft release with the installer and the AppImage. Nobody sees it, and no copy of the app hears of it, until someone presses **Publish** on GitHub.
+3. The workflow makes a draft release with the installer, the AppImage and the license. Nobody sees it, and no copy of the app hears of it, until someone presses **Publish** on GitHub.
+
+### A new license
+
+When `LICENSE` changes, there is nothing more to do. The app compares the `LICENSE` file of the new release with its own, and if they differ, it installs the update only after the user has accepted the new terms. This also works for people who skip a version. So never remove that file from a release: without it the app asks too. Even a corrected typo counts as a change. Versions before 0.1.2 do not ask.
+
+### How the app finds it
 
 The app looks for updates at `RELEASES_URL` in `backend/app/version.py`. Before 1.0 it also offers versions marked as pre-release. It compares the download with the SHA-256 checksum that GitHub shows for the file. On Linux the new file takes the place of the old one, so never change the name `Horastra-x86_64.AppImage`. Never change `AppId` in `backend/installer.iss`: a new version finds the installed one by it.

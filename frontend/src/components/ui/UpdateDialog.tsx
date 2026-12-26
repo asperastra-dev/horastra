@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import Backdrop from './Backdrop'
+import LicenseLink from './LicenseLink'
 import { useToastStore } from '../../store/useToastStore'
 import { useUIStore } from '../../store/useUIStore'
 import { useUpdateStore } from '../../store/useUpdateStore'
@@ -37,9 +38,12 @@ const UpdateDialog = () => {
   useUpdateChecks()
   const { update, isInstalling, isDialogOpen, setDialogOpen, install } = useUpdateStore()
   const addToast = useToastStore((state) => state.addToast)
+  // The version and not just yes: a later check may find another one with other terms
+  const [acceptedVersion, setAcceptedVersion] = useState<string | null>(null)
 
   if (!update || !isDialogOpen) return null
 
+  const isAccepted = !update.has_new_license || acceptedVersion === update.version
   const close = () => setDialogOpen(false)
   const handleInstall = () =>
     install().catch((error) => addToast(getErrorMessage(error, 'Failed to update.'), 'error'))
@@ -53,12 +57,32 @@ const UpdateDialog = () => {
       >
         <h2 className="text-lg font-semibold">Version {update.version} is available</h2>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          You have {update.current}. The app will close, update and open again. Your tasks and settings stay.
+          You have {update.current}. Your tasks and settings stay.
         </p>
         {update.notes.trim() && (
           <div className="custom-scrollbar mt-4 max-h-60 overflow-y-auto whitespace-pre-line break-words rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">
             {update.notes.trim()}
           </div>
+        )}
+        {update.has_new_license ? (
+          <div className="mt-4 text-sm">
+            <p className="font-medium">This version comes with new license terms.</p>
+            <LicenseLink url={update.license_url}>Read the new license</LicenseLink>
+            <label className="mt-3 flex items-center gap-2">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={isAccepted}
+                disabled={isInstalling}
+                onChange={(e) => setAcceptedVersion(e.target.checked ? update.version : null)}
+              />
+              I accept the new license terms
+            </label>
+          </div>
+        ) : (
+          <p className="mt-4">
+            <LicenseLink url={update.license_url}>License</LicenseLink>
+          </p>
         )}
         <div className="mt-6 flex justify-end gap-3">
           <button
@@ -70,10 +94,10 @@ const UpdateDialog = () => {
           </button>
           <button
             onClick={handleInstall}
-            disabled={isInstalling}
+            disabled={isInstalling || !isAccepted}
             className="rounded-lg bg-accent-700 px-4 py-2 text-sm font-medium text-on-accent hover:bg-accent-800 disabled:opacity-50"
           >
-            {isInstalling ? 'Downloading...' : 'Update now'}
+            {isInstalling ? 'Downloading...' : update.has_new_license ? 'Accept and update' : 'Update now'}
           </button>
         </div>
       </div>

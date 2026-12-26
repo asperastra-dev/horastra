@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.paths import DATA_DIR
-from app.version import RELEASES_URL, VERSION
+from app.version import RELEASES_URL, REPOSITORY_URL, VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +20,7 @@ DOWNLOAD_DIR = DATA_DIR / "updates"
 TIMEOUT = 20  # Without any data, not for the whole file
 CHUNK = 1024 * 1024
 IS_WINDOWS = sys.platform == "win32"
+LICENSE_NAME = "LICENSE"  # Every release has it as a file, see desktop-app.yml
 TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
 
@@ -33,11 +34,35 @@ class Update:
     notes: str
     url: str
     sha256: str
+    has_new_license: bool
 
 
 def _parse_version(tag: str) -> Optional[tuple[int, ...]]:
     match = TAG.fullmatch(tag)
     return tuple(map(int, match.groups())) if match else None
+
+
+def get_license_url(version: str) -> str:
+    return f"{REPOSITORY_URL}/blob/v{version}/LICENSE"
+
+
+def _get_license_checksum() -> Optional[str]:
+    """Of the license that came with this copy."""
+    if getattr(sys, "frozen", False):
+        path = Path(sys.executable).parent / "LICENSE.txt"
+    else:
+        path = Path(__file__).resolve().parents[3] / "LICENSE"
+    try:
+        text = path.read_text(encoding="utf-8")  # On Windows the file has other line ends
+    except (OSError, ValueError) as exc:
+        logger.warning("Cannot read the license: %s", exc)
+        return None
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _get_checksum(asset: dict) -> Optional[str]:
+    kind, _, checksum = (asset.get("digest") or "").partition(":")
+    return checksum.lower() if kind == "sha256" and checksum else None
 
 
 def _open(url: str, accept: str):
@@ -52,10 +77,15 @@ def _read_release(release: dict, version: tuple[int, ...]) -> Optional[Update]:
     name = ".".join(map(str, version))
     # The name for Linux has no version, because an update keeps the name of the file
     ending = f"-Setup-{name}.exe" if IS_WINDOWS else "-x86_64.AppImage"
+    checksums = {asset["name"]: _get_checksum(asset) for asset in release["assets"]}
+    # Without the file nobody knows, so it counts as new and the user is asked
+    new_license = checksums.get(LICENSE_NAME)
+    has_new_license = new_license is None or new_license != _get_license_checksum()
     for asset in release["assets"]:
-        kind, _, checksum = (asset.get("digest") or "").partition(":")
-        if asset["name"].endswith(ending) and kind == "sha256" and checksum:
-            return Update(name, release.get("body") or "", asset["browser_download_url"], checksum)
+        if asset["name"].endswith(ending) and (checksum := checksums[asset["name"]]):
+            return Update(
+                name, release.get("body") or "", asset["browser_download_url"], checksum, has_new_license
+            )
     return None
 
 
@@ -92,7 +122,7 @@ def download(update: Update) -> Path:
     except (OSError, http.client.HTTPException) as exc:
         logger.warning("Cannot download %s: %s", update.url, exc)
         raise UpdateError("Cannot download the update. Try again later.") from exc
-    if checksum.hexdigest() != update.sha256.lower():
+    if checksum.hexdigest() != update.sha256:
         logger.error("Wrong checksum of %s", update.url)
         delete_downloads()
         raise UpdateError("The downloaded update is damaged, so it was not installed. Try again later.")

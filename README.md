@@ -62,7 +62,7 @@ Small local models make more mistakes than cloud ones, so check a plan before yo
 
 ## Your data
 
-Tasks are in `%LOCALAPPDATA%\Horastra\scheduler.db` on Windows and in `~/.local/share/horastra` on Linux. Keys are kept by the Windows Credential Manager or the keyring of your Linux desktop. The internet is used for the daily look for a newer version, and for the cloud model if you chose one.
+Your tasks and everything else you put into Horastra belong to you. Tasks are in `%LOCALAPPDATA%\Horastra\scheduler.db` on Windows and in `~/.local/share/horastra` on Linux. Keys are kept by the Windows Credential Manager or the keyring of your Linux desktop. The internet is used for the daily look for a newer version, and for the cloud model if you chose one.
 
 ## Run from source
 
@@ -82,6 +82,6 @@ Please [open an issue](https://github.com/asperastra-dev/horastra/issues). If yo
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE) with one addition. The code is public, but Horastra is not open source. In short: use Horastra to plan your own time, also at work, read its code and change it for any noncommercial purpose. Selling it or making it part of a commercial product is not allowed.
+[PolyForm Noncommercial 1.0.0](LICENSE) with one addition. The code is public, but Horastra is not open source. In short: use Horastra to plan your own time, also at work, read its code and change it for any noncommercial purpose. Selling it or making it part of a commercial product is not allowed. For a commercial license, write to asperastra.dev@gmail.com.
 
 The libraries in the app keep their own licenses. They are in `THIRD-PARTY-LICENSES.txt` in the folder of the installed app. On Linux, `./Horastra-x86_64.AppImage --appimage-extract` unpacks that folder.

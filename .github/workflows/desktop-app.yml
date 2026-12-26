@@ -193,6 +193,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: Horastra-*
@@ -202,5 +203,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >
-          gh release create "$GITHUB_REF_NAME" Horastra-Setup-*.exe Horastra-x86_64.AppImage
+          gh release create "$GITHUB_REF_NAME" Horastra-Setup-*.exe Horastra-x86_64.AppImage LICENSE
           --draft --verify-tag --generate-notes --title "Horastra ${GITHUB_REF_NAME#v}"

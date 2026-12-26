@@ -9,8 +9,14 @@ type DesktopApi = {
   install_update: () => Promise<void>
 }
 
-export type AppVersion = { version: string; can_update: boolean }
-export type AppUpdate = { version: string; current: string; notes: string }
+export type AppVersion = { version: string; can_update: boolean; license_url: string }
+export type AppUpdate = {
+  version: string
+  current: string
+  notes: string
+  license_url: string
+  has_new_license: boolean
+}
 
 declare global {
   interface Window {

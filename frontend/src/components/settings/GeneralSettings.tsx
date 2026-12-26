@@ -9,6 +9,7 @@ import { Settings } from '../../types/calendar'
 import { AppVersion, getAutostart, getVersion, isDesktop, setAutostart } from '../../utils/desktop'
 import { getErrorMessage } from '../../utils/errors'
 import { formatReminder, REMINDERS_OFF } from '../../utils/reminders'
+import LicenseLink from '../ui/LicenseLink'
 
 type ChoiceProps<T extends string> = {
   label: string
@@ -17,7 +18,7 @@ type ChoiceProps<T extends string> = {
   onChange: (value: T) => void
 }
 
-const Row = ({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) => (
+const Row = ({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) => (
   <div className="flex items-center justify-between gap-6 py-3">
     <div>
       <p className="text-sm font-medium">{title}</p>
@@ -146,7 +147,9 @@ const VersionRows = () => {
   }, [])
 
   if (!app) return null
-  if (!app.can_update) return <Row title={`Version ${app.version}`}>{null}</Row>
+  const title = `Version ${app.version}`
+  const license = <LicenseLink url={app.license_url}>License</LicenseLink>
+  if (!app.can_update) return <Row title={title} hint={license}>{null}</Row>
 
   const handleCheck = async () => {
     setIsChecking(true)
@@ -165,7 +168,7 @@ const VersionRows = () => {
       <Row title="Look for updates" hint="Once a day. Nothing is installed until you agree">
         <Switch label="Look for updates" checked={checksUpdates} onChange={setChecksUpdates} />
       </Row>
-      <Row title={`Version ${app.version}`}>
+      <Row title={title} hint={license}>
         <button
           onClick={handleCheck}
           disabled={isChecking}
