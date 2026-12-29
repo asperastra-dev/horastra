@@ -33,7 +33,15 @@ const TaskInfo = ({ task, x, y, theme, formatTime, onClose }: TaskInfoProps) => 
 
   useEffect(() => {
     const handleMouseDown = (e: globalThis.MouseEvent) => {
-      if (!popupRef.current?.contains(e.target as Node)) onCloseRef.current()
+      const target = e.target as HTMLElement
+      if (popupRef.current?.contains(target)) return
+      onCloseRef.current()
+      if (!target.closest('[data-time-grid]')) return
+      // This press only closes the details, it must not open the form for a new task as well
+      const ignore = (click: globalThis.MouseEvent) => click.stopPropagation()
+      document.addEventListener('click', ignore, true)
+      const stop = () => window.setTimeout(() => document.removeEventListener('click', ignore, true))
+      document.addEventListener('mouseup', stop, { capture: true, once: true })
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -64,7 +72,7 @@ const TaskInfo = ({ task, x, y, theme, formatTime, onClose }: TaskInfoProps) => 
     >
       <div className="space-y-2">
         <div className="flex items-start justify-between">
-          <h3 className="font-semibold text-base">{task.title}</h3>
+          <h3 className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{task.title}</h3>
           {task.is_fixed && (
             <span
               className={`text-xs px-2 py-0.5 rounded ${
@@ -77,7 +85,7 @@ const TaskInfo = ({ task, x, y, theme, formatTime, onClose }: TaskInfoProps) => 
         </div>
 
         {task.description && (
-          <p className={`text-sm ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
+          <p className={`text-sm [overflow-wrap:anywhere] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
             {task.description}
           </p>
         )}

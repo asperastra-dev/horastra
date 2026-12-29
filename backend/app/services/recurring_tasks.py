@@ -1,30 +1,33 @@
 """
 Service for generating recurring tasks from templates
 """
-import threading
 from datetime import date, datetime, time, timedelta
-from typing import List
+from typing import Callable, List, Optional
 
 from sqlalchemy.orm import Session
 
 from app.models.recurring_template import RecurringTemplate
 from app.models.task import Task, TaskStatus
+from app.services.schedule_lock import schedule_lock
 
 GENERATION_DAYS = 28
 
-# The page and the reminders may ask at the same time, which would create tasks twice
-_generation_lock = threading.Lock()
+
+def get_numbers(template: RecurringTemplate, key: str) -> list:
+    """Days of the pattern. Versions before 0.1.3 could import a pattern without a list."""
+    pattern = template.recurrence_pattern
+    numbers = pattern.get(key) if isinstance(pattern, dict) else None
+    return numbers if isinstance(numbers, list) else []
 
 
 def occurs_on(template: RecurringTemplate, day: date) -> bool:
     """Whether the template has an occurrence on the given day."""
-    pattern = template.recurrence_pattern or {}
     if template.recurrence_type == "daily":
         return True
     if template.recurrence_type == "weekly":
-        return day.weekday() in pattern.get("days", [])  # 0=Monday, 6=Sunday
+        return day.weekday() in get_numbers(template, "days")  # 0=Monday, 6=Sunday
     if template.recurrence_type == "monthly":
-        return day.day in pattern.get("dates", [])
+        return day.day in get_numbers(template, "dates")
     return False
 
 
@@ -59,7 +62,8 @@ def generate_recurring_tasks(
     by another scheduled task is skipped; it is created on a later call if the
     slot becomes free. Past days are never filled in.
     """
-    with _generation_lock:
+    # The page and the reminders may ask at the same time, which would create tasks twice
+    with schedule_lock:
         return _create_missing_tasks(db, start_date, days_ahead)
 
 
@@ -116,8 +120,10 @@ def _create_missing_tasks(db: Session, start_date: datetime, days_ahead: int) ->
     return created_tasks
 
 
-def find_conflict_dates(db: Session, template: RecurringTemplate) -> List[str]:
-    """Upcoming days on which the template's slot is taken by another task."""
+def find_conflict_dates(
+    db: Session, template: RecurringTemplate, is_leaving: Callable[[Task], bool] = lambda task: False
+) -> List[str]:
+    """Upcoming days on which the template's slot is taken by another task that stays there."""
     if not template.is_active:
         return []
 
@@ -127,7 +133,8 @@ def find_conflict_dates(db: Session, template: RecurringTemplate) -> List[str]:
         datetime.combine(today, time.min),
         datetime.combine(today + timedelta(days=GENERATION_DAYS + 1), time.min),
     )
-    own_days = {t.start_time.date() for t in tasks if t.recurring_template_id == template.id}
+    own_days = {t.start_time.date() for t in tasks if template.id and t.recurring_template_id == template.id}
+    tasks = [task for task in tasks if not is_leaving(task)]
     conflicts = []
     for offset in range(GENERATION_DAYS):
         day = today + timedelta(days=offset)
@@ -140,14 +147,49 @@ def find_conflict_dates(db: Session, template: RecurringTemplate) -> List[str]:
     return conflicts
 
 
-def delete_future_tasks(db: Session, template_id: int) -> None:
-    """Delete the template's unfinished tasks from tomorrow on; keep today and history."""
+def is_as_created(task, template: RecurringTemplate) -> bool:
+    """Whether the task is still what the calendar made from the template. Any other one holds something of the user."""
+    fields = ("title", "duration_minutes", "is_fixed", "reminder_minutes")
+    return (
+        task.start_time is not None
+        and occurs_on(template, task.start_time.date())
+        and task.start_time.time() == template.time
+        and all(getattr(task, field) == getattr(template, field) for field in fields)
+        and (task.description or "") == (template.description or "")
+        and not task.not_before
+        and not task.deadline
+    )
+
+
+def comes_back(task, template: Optional[RecurringTemplate]) -> bool:
+    """Whether the calendar creates the very same task again once its time is free."""
+    return (
+        template is not None
+        and bool(template.is_active)
+        and is_as_created(task, template)
+        and task.start_time.date() >= date.today()
+    )
+
+
+def _future_tasks(db: Session, template_id: int):
+    """The template's unfinished tasks from tomorrow on."""
     tomorrow = datetime.combine(datetime.now().date() + timedelta(days=1), time.min)
-    db.query(Task).filter(
+    return db.query(Task).filter(
         Task.recurring_template_id == template_id,
         Task.start_time >= tomorrow,
         Task.status != TaskStatus.DONE,
-    ).delete(synchronize_session=False)
+    )
+
+
+def delete_future_tasks(db: Session, template_id: int) -> None:
+    """Delete the template's unfinished tasks from tomorrow on; keep today and history."""
+    _future_tasks(db, template_id).delete(synchronize_session=False)
+
+
+def find_changed_tasks(db: Session, template: RecurringTemplate) -> List[Task]:
+    """The tasks that delete_future_tasks takes along although the user has changed them."""
+    tasks = _future_tasks(db, template.id).order_by(Task.start_time)
+    return [task for task in tasks if not is_as_created(task, template)]
 
 
 def delete_template(db: Session, template: RecurringTemplate) -> None:

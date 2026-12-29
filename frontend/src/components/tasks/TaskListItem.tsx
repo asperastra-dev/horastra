@@ -169,8 +169,8 @@ const TaskListItem = ({
           onContextMenu?.(e)
         }}
       >
-        <div>
-          <p className={`text-sm font-medium ${titleClass}`}>{title}</p>
+        <div className="min-w-0">
+          <p title={title} className={`line-clamp-3 text-sm font-medium [overflow-wrap:anywhere] ${titleClass}`}>{title}</p>
           <p className={`text-xs ${metaClass}`}>{meta}</p>
         </div>
       </div>

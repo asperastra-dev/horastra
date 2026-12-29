@@ -37,6 +37,7 @@ interface AIStore {
   startOver: () => void
   applyPlan: (turnId: number) => Promise<void>
   undoPlan: (undoId: string) => Promise<void>
+  forgetUndo: () => void
 }
 
 /** The plan the user is deciding on: the calendar previews it, and it can be applied. */
@@ -177,5 +178,8 @@ export const useAIStore = create<AIStore>((set, get) => {
         ),
       }))
     },
+
+    // After an import the plans are about a calendar that is no longer there
+    forgetUndo: () => set((state) => ({ turns: state.turns.map((turn) => ({ ...turn, undoId: null })) })),
   }
 })

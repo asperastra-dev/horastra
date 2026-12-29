@@ -8,7 +8,7 @@ import { useCalendarStore } from '../../store/useCalendarStore'
 import { useTaskStore } from '../../store/useTaskStore'
 import { useUIStore } from '../../store/useUIStore'
 import { Task } from '../../types/task'
-import { formatDate, parseTime, touchesDay } from '../../utils/date'
+import { formatDate, isWorkingHour, parseTime, touchesDay } from '../../utils/date'
 import { getPlanPreview } from '../../utils/planPreview'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -22,6 +22,7 @@ type WeekViewProps = {
   onOpenDay: (day: string) => void
   onDayContextMenu?: (e: MouseEvent, day: string) => void
   onTaskContextMenu?: (e: MouseEvent, taskId: string, taskTitle: string) => void
+  onTimeSlotClick?: (date: Date, hour: number, minute: number) => void
   onTimeSlotContextMenu?: (e: MouseEvent, date: Date, hour: number, minute: number) => void
   onDragTask?: (taskId: string, newStartTime: Date) => void
   onDropToBacklog?: (taskId: string) => void
@@ -39,6 +40,7 @@ const WeekView = ({
   onOpenDay,
   onDayContextMenu,
   onTaskContextMenu,
+  onTimeSlotClick,
   onTimeSlotContextMenu,
   onDragTask,
   onDropToBacklog,
@@ -78,9 +80,7 @@ const WeekView = ({
 
   let hours = Array.from({ length: 24 }, (_, hour) => hour)
   if (hideNonWorkingHours && settings) {
-    const working = hours.filter(
-      (hour) => hour >= parseInt(settings.work_start_time) && hour < parseInt(settings.work_end_time)
-    )
+    const working = hours.filter((hour) => isWorkingHour(hour, settings))
     if (working.length) hours = working
   }
 
@@ -157,6 +157,7 @@ const WeekView = ({
               tasks={tasksByDay[key]}
               preview={preview}
               onTaskContextMenu={onTaskContextMenu}
+              onTimeSlotClick={onTimeSlotClick}
               onTimeSlotContextMenu={onTimeSlotContextMenu}
               onDragTask={onDragTask}
               onDropToBacklog={onDropToBacklog}

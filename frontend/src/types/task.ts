@@ -13,6 +13,7 @@ export interface Task {
   deadline?: string | null // Last day it may be done on
   reminder_minutes?: number | null // Before the start, -1 for never, null as in the settings
   recurring_template_id?: number | null // ID of recurring template if this is a recurring task
+  import_key?: string | null // Which record of an imported file it is
   created_at: string
   updated_at: string
 }
@@ -28,6 +29,7 @@ export interface TaskCreate {
   reminder_minutes?: number | null
   start_time?: string
   end_time?: string
+  import_key?: string | null
 }
 
 export interface TaskUpdate {

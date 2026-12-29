@@ -1,3 +1,5 @@
+<img src="backend/assets/icon.png" alt="" width="72">
+
 # Horastra
 
 A weekly planner with an AI assistant. Describe what you need in plain words, look at the changes the assistant proposes, and apply the ones you like.

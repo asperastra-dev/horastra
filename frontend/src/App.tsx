@@ -12,14 +12,14 @@ import ScheduleTaskModal from './components/tasks/ScheduleTaskModal'
 import ContextMenu from './components/ui/ContextMenu'
 import { ToastContainer } from './components/ui/Toast'
 import UpdateDialog from './components/ui/UpdateDialog'
-import { getErrorMessage } from './utils/errors'
+import { getErrorMessage, isTakenTime } from './utils/errors'
 import { DEFAULT_ASSISTANT_WIDTH, DEFAULT_BACKLOG_WIDTH, useUIStore } from './store/useUIStore'
 import { useTaskStore } from './store/useTaskStore'
 import { useCalendarStore } from './store/useCalendarStore'
-import { TaskStatus } from './types/task'
+import { Task, TaskStatus } from './types/task'
 import { useToastStore } from './store/useToastStore'
 import { useAIStore } from './store/useAIStore'
-import { formatDateTime, getMonday } from './utils/date'
+import { formatDateTime, formatTimeOfDay, getMonday, getSuggestedStart, parseTime } from './utils/date'
 import { exitDesktopFullscreen, toggleFullscreen } from './utils/desktop'
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -59,13 +59,34 @@ const App = () => {
   const { isOpen: isAssistantOpen, closeAssistant } = useAIStore()
   
   // Task Store
-  const { tasks, fetchTasks, createTask, updateTask, deleteTask, moveToBacklog, scheduleTask } = useTaskStore()
+  const { tasks, fetchTasks, createTask, updateTask, deleteTask, moveToBacklog, scheduleTask, isOutOfDate: areTasksOutOfDate } = useTaskStore()
   
   // Calendar Store
-  const { scheduledTasks, currentWeek, navigateWeek, fetchWeek, timeFormat, settings, fetchSettings } = useCalendarStore()
+  const {
+    scheduledTasks,
+    currentWeek,
+    navigateWeek,
+    setCurrentWeek,
+    fetchWeek,
+    timeFormat,
+    settings,
+    fetchSettings,
+    isOutOfDate: isWeekOutOfDate,
+  } = useCalendarStore()
   
   // Toast Store
   const addToast = useToastStore((state) => state.addToast)
+
+  // The two lists load on their own, so a task may be in the calendar only
+  const findTask = (taskId: number | null) =>
+    tasks.find((task) => task.id === taskId) ?? scheduledTasks.find((task) => task.id === taskId)
+  const editedTask = editTaskModal.show ? findTask(editTaskModal.taskId) : undefined
+
+  const reload = () => {
+    fetchTasks()
+    fetchWeek()
+    if (!settings) fetchSettings()
+  }
 
   // Fetch initial data on mount
   useEffect(() => {
@@ -131,28 +152,11 @@ const App = () => {
     navigateDay(direction)
   }
 
-  const clampStartWithinDay = (startTime: Date, durationMinutes: number) => {
-    const clampedStart = new Date(startTime)
-    const startMinutes = clampedStart.getHours() * 60 + clampedStart.getMinutes()
-    const latestStartMinutes = Math.max(0, 24 * 60 - Math.max(1, durationMinutes))
-    const safeStartMinutes = Math.min(startMinutes, latestStartMinutes)
-
-    clampedStart.setHours(
-      Math.floor(safeStartMinutes / 60),
-      safeStartMinutes % 60,
-      0,
-      0
-    )
-
-    return clampedStart
-  }
-
   const applyTaskSchedule = async (taskId: number, startTime: Date, durationMinutes: number) => {
-    const safeStartTime = clampStartWithinDay(startTime, durationMinutes)
-    const endTime = new Date(safeStartTime)
+    const endTime = new Date(startTime) // Can be after midnight, the next day shows the rest
     endTime.setMinutes(endTime.getMinutes() + durationMinutes)
 
-    await scheduleTask(taskId, formatDateTime(safeStartTime), formatDateTime(endTime))
+    await scheduleTask(taskId, formatDateTime(startTime), formatDateTime(endTime))
     await fetchWeek()
   }
 
@@ -199,11 +203,27 @@ const App = () => {
     }
   }
 
+  const restoreTask = async (task: Task) => {
+    try {
+      await createTask(task).catch((error) => {
+        if (!isTakenTime(error)) throw error
+        addToast(`The time of "${task.title}" is taken now, so it is in the backlog`, 'info')
+        return createTask({ ...task, status: 'backlog', start_time: undefined, end_time: undefined })
+      })
+      await refreshSchedule()
+    } catch (error) {
+      const message = getErrorMessage(error, 'Failed to bring the task back.')
+      addToast(message, 'error', { label: 'Try again', run: () => restoreTask(task) })
+    }
+  }
+
   const handleDeleteTask = async (taskId?: string) => {
     closeContextMenu()
     if (taskId) {
       try {
+        const task = findTask(parseInt(taskId))
         await deleteTask(parseInt(taskId))
+        if (task) addToast(`Deleted "${task.title}"`, 'success', { label: 'Undo', run: () => restoreTask(task) })
         // Refresh calendar with current displayed week
         fetchWeek()
         fetchTasks()
@@ -216,7 +236,7 @@ const App = () => {
 
   const handleDragTask = async (taskId: string, newStartTime: Date) => {
     try {
-      const task = tasks.find(t => t.id.toString() === taskId)
+      const task = findTask(parseInt(taskId))
       if (!task || !task.start_time) return
 
       const oldStart = new Date(task.start_time.replace(' ', 'T'))
@@ -338,6 +358,13 @@ const App = () => {
     focusedDate.setDate(focusedDate.getDate() + DAY_NAMES.indexOf(focusedDay))
   }
 
+  /** The first time to offer for a task: on the days in view, but not before the task may be done. */
+  const getFirstStart = (task: Task): Date => {
+    const shownDay = focusedDate ?? currentWeek
+    const notBefore = task.not_before ? parseTime(`${task.not_before} 00:00:00`) : shownDay
+    return getSuggestedStart(notBefore > shownDay ? notBefore : shownDay, task.duration_minutes || 60, settings)
+  }
+
   const textClass = theme === 'dark' ? 'text-slate-100' : 'text-slate-900'
 
   return (
@@ -354,6 +381,18 @@ const App = () => {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
+      {(areTasksOutOfDate || isWeekOutOfDate) && (
+        <div
+          role="alert"
+          className="flex items-center justify-center gap-3 border-y border-red-300 bg-red-50 px-4 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+        >
+          Some tasks could not be loaded, so they may be missing here.
+          <button onClick={reload} className="font-semibold underline">
+            Try again
+          </button>
+        </div>
+      )}
+
       <main className="app-main flex min-h-0 flex-1">
         <section className="app-panel min-w-0 flex-1">
           <WeekView
@@ -367,6 +406,9 @@ const App = () => {
             onTaskContextMenu={(e, taskId, taskTitle) => {
               e.preventDefault()
               setContextMenu({ x: e.clientX, y: e.clientY, type: 'scheduled-task', taskId, taskTitle })
+            }}
+            onTimeSlotClick={(date, hour, minute) => {
+              if (!contextMenu) handleScheduleTask(date, hour, minute) // Otherwise the click only closes the menu
             }}
             onTimeSlotContextMenu={(e, date, hour, minute) => {
               e.preventDefault()
@@ -438,12 +480,13 @@ const App = () => {
           <ContextMenu
             x={contextMenu.x}
             y={contextMenu.y}
+            onClose={closeContextMenu}
             theme={theme}
             items={
               contextMenu.type === 'day'
                 ? [
                     { label: `View ${contextMenu.day}`, action: () => handleViewDay(contextMenu.day!) },
-                    { label: 'Add Task', action: handleCreateTask }
+                    { label: 'Add to Backlog', action: handleCreateTask }
                   ]
                 : contextMenu.type === 'week'
                 ? [
@@ -460,7 +503,7 @@ const App = () => {
                   ]
                 : contextMenu.type === 'time-slot'
                 ? [
-                    { label: `Schedule at ${contextMenu.timeLabel}`, action: () => {
+                    { label: `Schedule at ${formatTimeOfDay(contextMenu.timeLabel ?? '00:00', timeFormat)}`, action: () => {
                       const [hour, minute] = contextMenu.timeLabel?.split(':').map(Number) || [0, 0]
                       const date = contextMenu.day ? new Date(contextMenu.day) : new Date()
                       handleScheduleTask(date, hour, minute)
@@ -495,10 +538,10 @@ const App = () => {
       )}
 
       {/* Edit Task Modal */}
-      {editTaskModal.show && editTaskModal.taskId && (
+      {editedTask && (
         <EditTaskModal
           theme={theme}
-          task={useTaskStore.getState().tasks.find(t => t.id === editTaskModal.taskId)!}
+          task={editedTask}
           onClose={() => setEditTaskModal({ show: false, taskId: null })}
           onUpdate={async (taskId, updates) => {
             try {
@@ -523,6 +566,7 @@ const App = () => {
             timeFormat={timeFormat}
             taskTitle={task.title}
             taskDuration={task.duration_minutes || 60}
+            suggestedStart={getFirstStart(task)}
             onClose={() => setScheduleTaskModal({ show: false, taskId: null })}
             onSchedule={async (date, hour, minute) => {
               try {
@@ -534,8 +578,8 @@ const App = () => {
 
               await scheduleTask(scheduleTaskModal.taskId!, formatDateTime(startDate), formatDateTime(endDate))
               await fetchTasks() // Refresh backlog
-              // Refresh calendar with current displayed week
-              await fetchWeek()
+              setCurrentWeek(startDate) // Shows where the task went
+              if (focusedDay) setFocusedDay(DAY_NAMES[(startDate.getDay() + 6) % 7])
             } catch (error) {
               addToast(getErrorMessage(error, 'Failed to schedule task.'), 'error')
               throw error

@@ -36,6 +36,9 @@ class Task(Base):
     # Minutes before the start, REMINDERS_OFF for never, empty to do as the settings say
     reminder_minutes = Column(Integer, nullable=True)
     
+    # Tells which record of an imported file it is, if the import moved it to the backlog
+    import_key = Column(String(64), nullable=True)
+
     # Recurring task relationship
     recurring_template_id = Column(Integer, ForeignKey('recurring_templates.id'), nullable=True)
     recurring_template = relationship("RecurringTemplate", back_populates="tasks")

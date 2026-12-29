@@ -25,21 +25,21 @@ const IconButton = ({ title, onClick, children }: IconButtonProps) => (
     title={title}
     aria-label={title}
     onClick={onClick}
-    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
+    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
   >
     {children}
   </button>
 )
 
 const outlineButton =
-  'flex h-9 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-medium hover:bg-slate-200 dark:border-slate-700 dark:hover:bg-slate-800'
+  'flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-300 px-3 text-sm font-medium hover:bg-slate-200 dark:border-slate-700 dark:hover:bg-slate-800'
 
-/** "December 21 – 27, 2026", or both months when the week spans two */
+/** "Dec 21 – 27, 2026", or both months when the week spans two */
 const formatWeek = (monday: Date): string => {
   const sunday = new Date(monday)
   sunday.setDate(sunday.getDate() + 6)
   return new Intl.DateTimeFormat('en-US', {
-    month: 'long',
+    month: 'short',
     day: 'numeric',
     year: 'numeric',
   }).formatRange(monday, sunday)
@@ -108,7 +108,7 @@ const Header = ({
           onClick={isAssistantOpen ? closeAssistant : openAssistant}
           title="AI Assistant"
           aria-expanded={isAssistantOpen}
-          className="flex h-9 items-center gap-2 rounded-lg bg-accent-700 px-3 text-sm font-medium text-on-accent hover:bg-accent-800"
+          className="flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-accent-700 px-3 text-sm font-medium text-on-accent hover:bg-accent-800"
         >
           {isThinking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
           {isThinking ? 'Thinking...' : 'Ask AI'}

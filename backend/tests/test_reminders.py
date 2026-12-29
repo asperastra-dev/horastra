@@ -158,3 +158,18 @@ def test_repeats_go_on_while_the_window_stays_closed(client, db):
         assert [title for title, _ in look(clock, db, moment)] == ["Gym"], offset
     days = [task.start_time.date() for task in db.query(Task).all()]
     assert len(days) == len(set(days))
+
+
+def test_deadlines_when_work_ends_at_midnight(db, settings):
+    settings.work_end_time = time(0, 0)
+    add(db, "Tax form", deadline=DAY)
+    assert look(ReminderClock(), db, at(8, 59)) == []
+    assert look(ReminderClock(), db, at(23, 30)) == [("Due soon and not planned yet", "Today: Tax form")]
+
+
+def test_reminder_off_also_silences_the_deadline(db, settings):
+    add(db, "Silent", deadline=DAY, reminder_minutes=-1)
+    clock = ReminderClock()
+    assert look(clock, db, at(12)) == []
+    add(db, "Loud", deadline=DAY)
+    assert look(clock, db, at(12, 1)) == [("Due soon and not planned yet", "Today: Loud")]

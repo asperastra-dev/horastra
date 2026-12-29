@@ -20,16 +20,66 @@ export const touchesDay = (start: Date, end: Date, day: string): boolean => {
   return formatDate(start) === day || (start < midnight && end > midnight)
 }
 
+/** Working hours in minutes of the day. An end at 00:00 is the end of the day, not its start. */
+export const getWorkingMinutes = (settings: { work_start_time: string; work_end_time: string }) => {
+  const [start, end] = [settings.work_start_time, settings.work_end_time].map((time) => {
+    const [hours, minutes] = time.split(':').map(Number)
+    return hours * 60 + minutes
+  })
+  return { start, end: end || 24 * 60 }
+}
+
+/** Whether any part of the hour is working time */
+export const isWorkingHour = (
+  hour: number,
+  settings: { work_start_time: string; work_end_time: string }
+): boolean => {
+  const { start, end } = getWorkingMinutes(settings)
+  return (hour + 1) * 60 > start && hour * 60 < end
+}
+
+/** A time in the working hours that has not passed, on the given day or the next one that has room. */
+export const getSuggestedStart = (
+  firstDay: Date,
+  minutes: number,
+  settings: { work_start_time: string; work_end_time: string; weekend_days: number[] } | null
+): Date => {
+  const now = new Date()
+  const working = settings ? getWorkingMinutes(settings) : { start: 9 * 60, end: 24 * 60 }
+  const first = new Date(Math.max(firstDay.getTime(), new Date(now).setHours(0, 0, 0, 0)))
+  const at = (offset: number, minute: number) =>
+    new Date(first.getFullYear(), first.getMonth(), first.getDate() + offset, 0, minute)
+
+  for (let offset = 0; offset < 14; offset++) {
+    const day = at(offset, 0)
+    const isToday = formatDate(day) === formatDate(now)
+    const soon = Math.floor((now.getHours() * 60 + now.getMinutes()) / 15 + 1) * 15
+    const start = isToday ? Math.max(working.start, soon) : working.start
+    const isDayOff = settings?.weekend_days.includes((day.getDay() + 6) % 7)
+    if (!isDayOff && start + minutes <= working.end) return at(offset, start)
+  }
+  return at(1, working.start) // Too long for the working hours, or no working days
+}
+
 /** Midnight of the Monday of the given week */
 export const getMonday = (date: Date): Date => {
   const daysSinceMonday = (date.getDay() + 6) % 7
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() - daysSinceMonday)
 }
 
-const formatShortDay = (day: string): string =>
-  new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+/** The same for a time of day such as "14:15" or "14:15:00" */
+export const formatTimeOfDay = (time: string, timeFormat: '12h' | '24h'): string =>
+  formatClock(new Date(`2000-01-01T${time}`), timeFormat)
 
-const formatClock = (date: Date, timeFormat: '12h' | '24h'): string =>
+/** Such as "Jan 5", with the year unless it is this one */
+const formatShortDay = (day: string): string => {
+  const date = new Date(`${day}T00:00:00`)
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })
+}
+
+/** Such as "14:15" or "02:15 PM" */
+export const formatClock = (date: Date, timeFormat: '12h' | '24h'): string =>
   date.toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',

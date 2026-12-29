@@ -5,7 +5,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.settings import DEFAULT_REMINDER_MINUTES, MAX_REMINDER_MINUTES, REMINDERS_OFF, Settings
+from app.models.settings import DEFAULT_REMINDER_MINUTES, MAX_REMINDER_MINUTES, REMINDERS_OFF, Settings, get_working_hours
 from app.models.task import Task, TaskStatus
 from app.services.recurring_tasks import GENERATION_DAYS, generate_recurring_tasks
 
@@ -111,10 +111,13 @@ class ReminderClock:
         return moments
 
     def _remind_of_deadlines(self, db: Session, settings: Settings, now: datetime) -> Optional[Reminder]:
-        """Once a day, in working hours: tasks due by tomorrow that have no time yet."""
+        """Once a day, in working hours: tasks due by tomorrow that have no time yet.
+
+        Not the ones with the reminder turned off: that means silence about the task.
+        """
         today = now.date()
-        is_working_time = settings.work_start_time <= now.time() < settings.work_end_time
-        if settings.deadlines_reminded_on == today or not is_working_time:
+        opening, closing = get_working_hours(today, settings.work_start_time, settings.work_end_time)
+        if settings.deadlines_reminded_on == today or not opening <= now < closing:
             return None
         tasks = (
             db.query(Task)
@@ -122,6 +125,7 @@ class ReminderClock:
                 Task.status == TaskStatus.BACKLOG,
                 Task.deadline >= today,
                 Task.deadline <= today + timedelta(days=1),
+                Task.reminder_minutes.is_distinct_from(REMINDERS_OFF),
             )
             .order_by(Task.deadline, Task.id)
             .all()

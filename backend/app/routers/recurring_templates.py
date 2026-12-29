@@ -5,10 +5,11 @@ from datetime import time as Time
 
 from app.db.database import get_db
 from app.models.recurring_template import RecurringTemplate
-from app.schemas.recurring_template import RecurringTemplateCreate, RecurringTemplateUpdate
+from app.schemas.recurring_template import RecurringTemplateCreate, RecurringTemplateUpdate, check_recurrence
 from app.services.recurring_tasks import (
     delete_future_tasks,
     delete_template,
+    find_changed_tasks,
     find_conflict_dates,
 )
 
@@ -32,6 +33,14 @@ def format_template_response(template: RecurringTemplate) -> dict:
         "updated_at": template.updated_at,
     }
 
+
+def _check_recurrence(recurrence_type: str, pattern) -> None:
+    try:
+        check_recurrence(recurrence_type, pattern)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 router = APIRouter(prefix="/api/recurring-templates", tags=["Recurring Templates"])
 
 
@@ -51,6 +60,18 @@ def get_recurring_template(template_id: int, db: Session = Depends(get_db)):
     return format_template_response(template)
 
 
+@router.get("/{template_id}/changed-tasks")
+def get_changed_tasks(template_id: int, db: Session = Depends(get_db)):
+    """The coming tasks changed by the user, which an edit, a pause or a deletion of the template deletes too"""
+    template = db.query(RecurringTemplate).filter(RecurringTemplate.id == template_id).first()
+    if not template:
+        raise HTTPException(status_code=404, detail="This recurring task no longer exists")
+    return [
+        {"id": task.id, "title": task.title, "start_time": task.start_time.strftime("%Y-%m-%d %H:%M:%S")}
+        for task in find_changed_tasks(db, template)
+    ]
+
+
 @router.post("/", status_code=201)
 def create_recurring_template(template_data: RecurringTemplateCreate, db: Session = Depends(get_db)):
     """Create a new recurring task template"""
@@ -68,6 +89,8 @@ def create_recurring_template(template_data: RecurringTemplateCreate, db: Sessio
             detail=f"Invalid recurrence_type. Must be one of: {', '.join(VALID_RECURRENCE_TYPES)}"
         )
     
+    _check_recurrence(template_data.recurrence_type, template_data.recurrence_pattern)
+
     # Create new template
     new_template = RecurringTemplate(
         title=template_data.title,
@@ -120,6 +143,13 @@ def update_recurring_template(template_id: int, template_data: RecurringTemplate
                 detail=f"Invalid recurrence_type. Must be one of: {', '.join(VALID_RECURRENCE_TYPES)}"
             )
     
+    # A pause or another title must also work for a template that an older version saved wrong
+    if 'recurrence_type' in update_data or 'recurrence_pattern' in update_data:
+        _check_recurrence(
+            update_data.get('recurrence_type', template.recurrence_type),
+            update_data.get('recurrence_pattern', template.recurrence_pattern),
+        )
+
     for field, value in update_data.items():
         setattr(template, field, value)
     

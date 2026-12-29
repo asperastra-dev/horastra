@@ -22,6 +22,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => {
 // The browser says only "Failed to fetch"
 const NO_ANSWER = 'Horastra does not answer. Restart it and try again.'
 
+// Pydantic puts this before the text of an error raised in the code
+const OWN_CHECK = 'Value error, '
+
 /** "reminder_minutes" to "Reminder minutes" */
 const formatFieldName = (name: string) => {
   const words = name.replace(/_/g, ' ')
@@ -46,6 +49,8 @@ const extractErrorMessage = (body: unknown, fallback: string) => {
     // FastAPI validation errors: [{ loc: [...], msg: '...' }]
     if (Array.isArray(detail) && isRecord(detail[0])) {
       const { loc, msg } = detail[0]
+      // Our own checks, worded for the user
+      if (String(msg).startsWith(OWN_CHECK)) return String(msg).slice(OWN_CHECK.length)
       const field = Array.isArray(loc) ? formatFieldName(loc.slice(1).join(', ')) : ''
       return field ? `${field}: ${msg}` : String(msg)
     }

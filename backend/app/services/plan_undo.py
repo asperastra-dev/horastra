@@ -15,6 +15,7 @@ from app.models.note import Note
 from app.models.recurring_template import RecurringTemplate
 from app.models.task import Task, TaskStatus
 from app.schemas.ai_commands import SchedulePlan
+from app.services.recurring_tasks import comes_back, is_as_created
 
 MAX_KEPT = 20  # In memory: undo is meant for right after, not for after a restart
 
@@ -63,13 +64,15 @@ class PlanUndo:
         self.forgotten_notes = [
             _copy(db.get(Note, action.note_id)) for action in plan.actions if action.type == "forget"
         ]
-        self.created_notes: List[int] = []
+        self.created_notes: dict = {}  # Their texts by id
 
     def finish(self, db: Session, summary: dict) -> None:
         """Call once the plan is applied."""
         db.expire_all()
         self.created_tasks = summary["created_tasks"]
-        self.created_notes = summary["created_notes"]
+        self.created_notes = {
+            note_id: db.get(Note, note_id).text for note_id in summary["created_notes"]
+        }
         task_ids = [*self.before, *self.created_tasks]
         self.after = {task_id: _copy(db.get(Task, task_id)) for task_id in task_ids}
         self.created_templates = {
@@ -108,6 +111,11 @@ class PlanUndo:
             for template_id, minutes in reminders.items()
         ):
             raise UndoError("Cannot undo: these tasks were changed after the plan was applied")
+        for template_id in self.created_templates:
+            template = db.get(RecurringTemplate, template_id)
+            for task in template.tasks:
+                if task.status != TaskStatus.DONE and not is_as_created(task, template):
+                    raise UndoError(f"Cannot undo: you have changed '{task.title}' since")
 
     def _remove_created(self, db: Session) -> None:
         for task_id in self.created_tasks:
@@ -117,8 +125,12 @@ class PlanUndo:
                 Task.recurring_template_id == template_id, Task.status != TaskStatus.DONE
             ).delete(synchronize_session=False)
             db.delete(db.get(RecurringTemplate, template_id))
-        # The user may edit or delete notes in the settings, which does not get in the way
-        db.query(Note).filter(Note.id.in_(self.created_notes)).delete(synchronize_session=False)
+        # The user may edit or delete notes in the settings, which does not get in the way.
+        # What the user wrote stays
+        for note_id, text in self.created_notes.items():
+            note = db.get(Note, note_id)
+            if note is not None and note.text == text:
+                db.delete(note)
         db.flush()
         db.expire_all()
 
@@ -166,7 +178,7 @@ class PlanUndo:
     def _put_back(db: Session, model, row: dict, was_deleted: bool):
         current = db.get(model, row["id"])
         if was_deleted:
-            # SQLite gives the id of a deleted row to a new one
+            # Its number is free, unless the database was filled in some other way
             current = model(**(row if current is None else {**row, "id": None}))
             db.add(current)
         else:
@@ -189,8 +201,9 @@ class PlanUndo:
                 Task.id.notin_(restored_ids),
             )
             for other in clashes.all():
-                # Occurrences fill free slots by themselves, and come back if there is room
-                if other.recurring_template_id is None:
+                # Occurrences fill free slots by themselves, and come back if there is room.
+                # One that the user has changed would not
+                if not comes_back(other, other.recurring_template):
                     raise UndoError(f"Cannot undo: '{other.title}' now takes the time of '{task.title}'")
                 db.delete(other)
 
@@ -204,6 +217,11 @@ def remember(undo: PlanUndo) -> str:
     while len(_kept) > MAX_KEPT:
         _kept.popitem(last=False)
     return undo_id
+
+
+def forget_all() -> None:
+    """After an import the plans are about a calendar that is no longer there."""
+    _kept.clear()
 
 
 def undo_plan(db: Session, undo_id: str) -> None:

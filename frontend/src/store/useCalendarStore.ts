@@ -11,6 +11,7 @@ interface CalendarStore {
   scheduledTasks: Task[]
   settings: Settings | null
   isLoading: boolean
+  isOutOfDate: boolean // The last load of the week failed
   error: string | null
   
   // UI preferences
@@ -36,6 +37,7 @@ export const useCalendarStore = create<CalendarStore>()(persist((set, get) => ({
   scheduledTasks: [],
   settings: null,
   isLoading: false,
+  isOutOfDate: false,
   error: null,
   timeFormat: '24h',
   showClock: true,
@@ -50,9 +52,10 @@ export const useCalendarStore = create<CalendarStore>()(persist((set, get) => ({
       const tasks = await calendarApi.getWeek(formatDate(week))
       // The user may have moved on to another week meanwhile
       if (get().currentWeek !== week) return
-      set({ scheduledTasks: tasks, isLoading: false })
+      set({ scheduledTasks: tasks, isLoading: false, isOutOfDate: false })
     } catch (error) {
-      set({ error: (error as Error).message, isLoading: false })
+      if (get().currentWeek !== week) return
+      set({ isOutOfDate: true, error: (error as Error).message, isLoading: false })
     }
   },
 

@@ -62,6 +62,26 @@ export const getPlanPreview = (
       }
     }
 
+  })
+
+  // Last, because the app skips a day on which something else that stays has the time
+  const isTaken = (start: Date, minutes: number) => {
+    const end = new Date(start.getTime() + minutes * 60000)
+    return (
+      tasks.some(
+        (task) =>
+          task.status === 'scheduled' &&
+          !replacedTaskIds.has(task.id) &&
+          task.start_time &&
+          task.end_time &&
+          parseTime(task.start_time) < end &&
+          parseTime(task.end_time) > start
+      ) ||
+      blocks.some((block) => block.start < end && block.start.getTime() + block.minutes * 60000 > start.getTime())
+    )
+  }
+
+  actions.forEach((action, index) => {
     if (action.type === 'create_recurring') {
       const { title, time, duration_minutes: minutes, days } = action.template
       const [hour, minute] = time.split(':').map(Number)
@@ -71,7 +91,8 @@ export const getPlanPreview = (
         const start = new Date(monday)
         start.setDate(start.getDate() + offset)
         start.setHours(hour, minute, 0, 0)
-        if (start >= today && (days.includes('Daily') || days.includes(name))) {
+        const isItsDay = start >= today && (days.includes('Daily') || days.includes(name))
+        if (isItsDay && !isTaken(start, minutes)) {
           blocks.push({ key: `${index}-${name}`, title, start, minutes })
         }
       })

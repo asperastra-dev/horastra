@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 
 import pytest
 
+from app.models.recurring_template import RecurringTemplate
 from app.schemas.ai_commands import SchedulePlan
 from app.services import ai_service
 from app.services.ai_service import AIAgent, AIValidator
@@ -52,8 +53,8 @@ def update(task, **changes):
     return {"type": "update_task", "task_id": task["id"], "set": changes}
 
 
-def ask(client):
-    return client.post("/api/ai/plan", json={"prompt": "do it"}).json()
+def ask(client, prompt="do it"):
+    return client.post("/api/ai/plan", json={"prompt": prompt}).json()
 
 
 def apply(client, *actions):
@@ -368,11 +369,25 @@ def test_user_hears_about_skipped_backlog_tasks(client, llm):
     assert ask(client)["plan"]["warnings"] == ["Not planned: D."]
 
 
+def test_a_weekday_changed_to_fit_a_doubtful_date_is_named(client, llm):
+    action = create("Report", at(3, 14))
+    first, second = ({**action, "weekday": f"{named:%A}"} for named in (day(1), day(3)))
+    llm(plan(first), plan(second))
+    [warning] = ask(client)["plan"]["warnings"]
+    assert warning == f"Check the day of 'Report': it is planned for {day(3):%A}, but the assistant spoke of {day(1):%A}."
+
+    llm(plan(first), plan({**create("Report", at(1, 14)), "weekday": f"{day(1):%A}"}))
+    assert ask(client)["plan"]["warnings"] == []
+
+
 def test_wrong_weekday_does_not_fail_the_plan(client, llm):
     wrong = {**create("Report", at(1, 18)), "weekday": day(3).strftime("%A")}
     calls = llm(plan(wrong))
-    assert ask(client)["success"]
+    answer = ask(client)
+    assert answer["success"]
     assert len(calls) == 3
+    [warning] = answer["plan"]["warnings"]
+    assert warning.startswith("Check the day of 'Report'") and day(3).strftime("%A") in warning
 
 
 def test_schema_errors_are_short(client, llm):
@@ -478,6 +493,42 @@ def test_days_are_filled_one_after_another(client, llm):
     assert len(calls) == 2
 
 
+def test_tasks_stay_spread_as_the_user_asked(client, llm):
+    replies = plan(*tasks_at(at(1, 10), at(2, 10), at(3, 10))), {**wishes({}, {}, {}), "spread_words": "one a day"}
+    llm(*replies)
+    assert ask_starts(client, "plan A, B and C, one a day") == expect(at(1, 9), at(2, 9), at(3, 9))
+    llm(*replies)  # Nobody said it, so the days are filled as usual
+    assert ask_starts(client) == expect(at(1, 9), at(1, 10, 15), at(1, 11, 30))
+
+
+def test_one_a_day_leaves_days_off_free(client, llm):
+    client.put("/api/settings/", json={
+        "work_start_time": "09:00", "work_end_time": "23:00", "weekend_days": [day(2).weekday(), day(3).weekday()],
+    })
+    llm(plan(*tasks_at(at(1, 10), at(2, 10), at(3, 10))), {**wishes({}, {}, {}), "spread_words": "one a day"})
+    assert ask_starts(client, "one a day") == expect(at(1, 9), at(4, 9), at(5, 9))
+
+
+def test_one_a_day_counts_tasks_with_a_named_time(client, llm):
+    said = wishes({}, {"clock_words": "at 15:00", "day_words": "on Friday"}, {})
+    llm(plan(*tasks_at(at(1, 10), at(2, 15), at(3, 10))), {**said, "spread_words": "one a day"})
+    starts = ask_starts(client, "A, B on Friday at 15:00, C, one a day")
+    assert starts == expect(at(1, 9), at(2, 15), at(3, 9))
+
+
+@pytest.mark.parametrize("words, minutes, second, warnings", [
+    ("an hour between them", 60, (11, 0), 0), ("without breaks", 0, (10, 0), 0),
+    ("a nap between them", "a nap", (10, 15), 1), ("a year between them", 999, (10, 15), 1),
+    ("invented", 60, (10, 15), 0),
+])
+def test_breaks_of_the_user_are_followed(client, llm, words, minutes, second, warnings):
+    llm(plan(*tasks_at(at(1, 9), at(1, 10))), {**wishes({}, {}), "break_words": words, "break_minutes": minutes})
+    message = "A and B from tomorrow" + (f", {words}" if words != "invented" else "")
+    answer = ask(client, message)["plan"]
+    assert [a["task"]["start_time"][:16] for a in answer["actions"]] == expect(at(1, 9), at(1, *second))
+    assert len(answer["warnings"]) == warnings
+
+
 def test_packing_goes_around_lunch_and_other_tasks(client, llm):
     template = {"title": "Lunch", "duration_minutes": 60, "time": "13:00", "recurrence_type": "daily"}
     client.post("/api/recurring-templates/", json={**template, "is_fixed": True})
@@ -493,6 +544,24 @@ def test_words_of_the_user_are_followed(client, llm):
     ))
     starts = ask_starts(client, "A, B at 15:00, C on Friday, D in the evening")
     assert starts == expect(at(1, 9), at(2, 15), at(3, 9), at(1, 17))
+
+
+def test_tasks_after_something_else_keep_their_time(client, llm):
+    # A small model finds the words, but not for every task that they are about
+    said = {**wishes({"clock_words": "at 15:00"}, {}, {}), "order_words": "then"}
+    replies = plan(*tasks_at(at(1, 15), at(1, 17), at(1, 18, 15))), said
+    llm(*replies)
+    assert ask_starts(client, "A at 15:00, then B and C") == expect(at(1, 15), at(1, 17), at(1, 18, 15))
+    llm(*replies)  # Invented words change nothing
+    assert ask_starts(client, "A at 15:00, B and C") == expect(at(1, 15), at(1, 9), at(1, 10, 15))
+
+
+def test_a_taken_time_after_something_else_goes_back_to_the_model(client, llm):
+    create_task(client, "Meeting", at(1, 17))
+    words = {**wishes({"clock_words": "at 15:00"}, {}), "order_words": "then"}
+    calls = llm(plan(*tasks_at(at(1, 15), at(1, 17))), words, plan(*tasks_at(at(1, 15), at(1, 18))), words)
+    assert ask_starts(client, "A at 15:00, then B") == expect(at(1, 15), at(1, 18))
+    assert len(calls) == 4
 
 
 def test_invented_words_do_not_count(client, llm):
@@ -626,3 +695,595 @@ def test_undo_of_a_deleted_recurring_task_after_finishing_one(client):
     assert len(tasks) == 28
     assert [task["status"] for task in tasks].count("done") == 1
     assert None not in {task["recurring_template_id"] for task in tasks}
+
+
+def test_old_plan_leaves_a_new_task_alone(client):
+    """SQLite would give the new task the number of the deleted one."""
+    old = create_task(client, "Old")
+    client.delete(f"/api/tasks/{old['id']}")
+    create_task(client, "New")
+    assert not apply(client, {"type": "delete_task", "task_id": old["id"]})["success"]
+    assert [task["title"] for task in client.get("/api/tasks/").json()] == ["New"]
+
+
+def test_old_plan_leaves_imported_tasks_alone(client):
+    old = create_task(client, "Old")
+    exported = client.get("/api/data/export").json()
+    client.post("/api/data/import", json=exported)
+    assert not apply(client, update(old, title="Changed"))["success"]
+    assert [task["title"] for task in client.get("/api/tasks/").json()] == ["Old"]
+
+
+def test_undo_leaves_a_new_note_alone(client):
+    applied = apply(client, {"type": "remember", "note": "Morning"})
+    [note] = client.get("/api/notes/").json()
+    client.delete(f"/api/notes/{note['id']}")
+    new = client.post("/api/notes/", json={"text": "Evening"}).json()
+    client.post("/api/ai/undo", json={"undo_id": applied["undo_id"]})
+    assert client.get("/api/notes/").json() == [new]
+
+
+def test_free_time_when_work_ends_at_midnight(client, db, llm):
+    hours = {"work_start_time": "09:00", "work_end_time": "00:00"}
+    assert client.put("/api/settings/", json=hours).status_code == 200
+    assert AIValidator(db).find_free_gaps(day(1)) == [(at(1, 9), at(2, 0))]
+    calls = llm(plan(create("X", at(1, 23))))
+    assert ask(client)["success"]
+    assert "free: 09:00-24:00" in calls[0][0]["content"]
+
+
+def test_two_updates_of_one_task_are_checked_together(client):
+    task = create_task(client, "A", minutes=30)
+    create_task(client, "B", at(2, 11))
+    longer, moved = update(task, duration_minutes=120), update(task, start_time=at(2, 10).isoformat())
+    assert not apply(client, longer, moved)["success"]
+    saved = client.get(f"/api/tasks/{task['id']}").json()
+    assert (saved["duration_minutes"], saved["start_time"]) == (30, None)
+
+    assert apply(client, longer, update(task, start_time=at(2, 9).isoformat()))["success"]
+    assert [t["title"] for t in get_week(client, day(2))] == ["A", "B"]
+
+
+def test_later_update_of_a_task_wins(client):
+    task = create_task(client, "A", at(1, 9))
+    to_backlog = update(task, status="backlog", title="A2")
+    move = update(task, start_time=at(2, 9).isoformat())
+    assert apply(client, to_backlog, move)["success"]
+    saved = client.get(f"/api/tasks/{task['id']}").json()
+    assert (saved["title"], saved["status"], saved["start_time"]) == ("A2", "scheduled", str(at(2, 9)))
+    assert apply(client, move, to_backlog)["success"]
+    assert client.get(f"/api/tasks/{task['id']}").json()["status"] == "backlog"
+
+
+def test_new_limits_count_for_the_time_a_task_has(client):
+    task = create_task(client, "Course", at(2, 10))
+    assert not apply(client, update(task, not_before=day(3).isoformat()))["success"]
+    assert not apply(client, update(task, deadline=day(1).isoformat()))["success"]
+    assert apply(client, update(task, deadline=day(2).isoformat()))["success"]
+    # Both at once are fine
+    assert apply(client, update(task, not_before=day(4).isoformat(), deadline=day(5).isoformat(),
+                                start_time=at(4, 10).isoformat()))["success"]
+
+
+def test_first_day_after_the_deadline_is_refused(client):
+    limits = {"not_before": day(4).isoformat(), "deadline": day(2).isoformat()}
+    action = {"type": "create_task", "task": {"title": "X", "duration_minutes": 20, **limits}}
+    result = apply(client, action)
+    assert not result["success"]
+    assert "first day after its deadline" in result["error"]
+
+
+def test_impossible_limits_from_a_title_do_not_block_the_plan(client, llm):
+    task = create_task(client, "Report 5")
+    found = {"tasks": [{"id": task["id"], "not_before": day(5).isoformat(), "deadline": day(2).isoformat()}]}
+    llm(found, plan(update(task, start_time=at(1, 10).isoformat())))
+    reply = ask(client)
+    assert reply["success"], reply
+    assert reply["plan"]["actions"][0]["set"]["not_before"] is None
+
+
+def test_single_task_leaves_a_day_off_unless_the_user_named_it(client, llm):
+    client.put("/api/settings/", json={
+        "work_start_time": "09:00", "work_end_time": "17:00", "weekend_days": [day(2).weekday()]})
+    llm(plan(create("Reading", at(2, 11))), wishes({}))
+    start = ask(client)["plan"]["actions"][0]["task"]["start_time"]
+    assert datetime.fromisoformat(start).weekday() != day(2).weekday()
+
+    llm(plan(create("Reading", at(2, 11))), wishes({"day_words": "do it"}))
+    start = ask(client)["plan"]["actions"][0]["task"]["start_time"]
+    assert datetime.fromisoformat(start).date() == day(2)
+
+
+def test_undo_keeps_a_note_the_user_changed(client):
+    applied = apply(client, {"type": "remember", "note": "Morning"})
+    [note] = client.get("/api/notes/").json()
+    client.put(f"/api/notes/{note['id']}", json={"text": "Evening"})
+    assert client.post("/api/ai/undo", json={"undo_id": applied["undo_id"]}).status_code == 204
+    assert [n["text"] for n in client.get("/api/notes/").json()] == ["Evening"]
+
+
+def test_undo_of_a_part_of_a_plan_works_once(client):
+    keep, change = create_task(client, "Keep", at(1, 9)), create_task(client, "Change")
+    applied = apply(client, update(change, start_time=at(1, 10).isoformat()))  # The page leaves out unticked changes
+    assert client.post("/api/ai/undo", json={"undo_id": applied["undo_id"]}).status_code == 204
+    again = client.post("/api/ai/undo", json={"undo_id": applied["undo_id"]})
+    assert (again.status_code, again.json()["detail"]) == (409, "This plan can no longer be undone")
+    assert client.get(f"/api/tasks/{change['id']}").json()["status"] == "backlog"
+    assert client.get(f"/api/tasks/{keep['id']}").json()["start_time"] == str(at(1, 9))
+
+
+def test_undo_joined_updates(client):
+    task = create_task(client, "A", at(1, 9), minutes=30)
+    applied = apply(client, update(task, duration_minutes=90), update(task, start_time=at(2, 9).isoformat()))
+    client.post("/api/ai/undo", json={"undo_id": applied["undo_id"]})
+    saved = client.get(f"/api/tasks/{task['id']}").json()
+    assert (saved["duration_minutes"], saved["start_time"]) == (30, str(at(1, 9)))
+
+
+def test_task_until_midnight_leaves_the_next_day_free(client, llm):
+    client.put("/api/settings/", json={"work_start_time": "09:00", "work_end_time": "00:00"})
+    llm(plan({**create("Late", at(1, 23, 30), 30), "time_choice": "user"}))
+    reply = ask(client)
+    assert reply["success"], reply
+    assert apply(client, *reply["plan"]["actions"])["success"]
+    [late] = get_week(client, day(1))
+    assert (late["start_time"], late["end_time"]) == (str(at(1, 23, 30)), str(at(2, 0)))
+    assert apply(client, create("Early", at(2, 0), 30))["success"]
+    assert not apply(client, create("Clash", at(1, 23, 45), 30))["success"]
+
+
+def test_day_off_named_by_the_user_stays(client, llm):
+    client.put("/api/settings/", json={
+        "work_start_time": "09:00", "work_end_time": "17:00", "weekend_days": [day(2).weekday()]})
+    calls = llm(plan({**create("Reading", at(2, 11)), "time_choice": "user"}))
+    start = ask(client)["plan"]["actions"][0]["task"]["start_time"]
+    assert datetime.fromisoformat(start) == at(2, 11)
+    assert len(calls) == 1  # A named time needs no second question
+
+
+def test_plan_names_the_taken_days_of_a_new_recurring_task(client, llm):
+    create_template(client, "Lunch", time="13:00")
+    get_week(client, day(0))
+    training = {"type": "create_recurring", "template": {
+        "title": "Training", "time": "13:00", "duration_minutes": 30, "days": ["Daily"]}}
+    llm(plan(training))
+    [warning] = ask(client)["plan"]["warnings"]
+    assert warning.startswith("'Training' will be skipped on 28 of its 28 days")
+
+    [lunch] = client.get("/api/recurring-templates/").json()
+    llm(plan({"type": "delete_recurring", "template_id": lunch["id"]}, training))
+    [warning] = ask(client)["plan"]["warnings"]
+    assert "on 1 of its 28 days" in warning  # Today's lunch stays
+
+    training["template"]["time"] = "15:00"
+    llm(plan(training))
+    assert ask(client)["plan"]["warnings"] == []
+
+
+def test_plan_names_changed_tasks_of_a_deleted_recurring_task(client, llm):
+    gym = create_template(client)
+    task = get_week(client, day(1))[0]
+    llm(plan({"type": "delete_recurring", "template_id": gym["id"]}))
+    assert ask(client)["plan"]["warnings"] == []
+
+    client.put(f"/api/tasks/{task['id']}", json={"title": "Gym with Sam"})
+    llm(plan({"type": "delete_recurring", "template_id": gym["id"]}))
+    [warning] = ask(client)["plan"]["warnings"]
+    assert warning == (
+        "Deleting 'Gym' also deletes tasks that you have changed: "
+        f"Gym with Sam ({day(1):%a, %b} {day(1).day})."
+    )
+
+
+def test_move_to_another_day_keeps_the_time_nobody_named(client, llm):
+    task = create_task(client, "Reading", at(1, 18))
+    move = {**update(task, start_time=at(2, 9).isoformat()), "time_choice": "user"}
+
+    def get_start(*replies):
+        calls = llm(plan(move), *replies)
+        return datetime.fromisoformat(ask(client)["plan"]["actions"][0]["set"]["start_time"]), len(calls)
+
+    assert get_start(wishes({}))[0] == at(2, 18)
+    assert get_start(wishes({"clock_words": "do it"}))[0] == at(2, 9)  # The words are in the message
+    assert get_start(wishes({"part_words": "do it"}))[0] == at(2, 9)
+    assert get_start(wishes({"shift_words": "do it", "shift_minutes": -120}))[0] == at(2, 16)  # From 18:00
+    assert get_start(wishes({"shift_words": "earlier", "shift_minutes": -120}))[0] == at(2, 18)
+    assert get_start(wishes({"clock_words": "at nine"}))[0] == at(2, 18)  # Made up
+    assert get_start("no answer")[0] == at(2, 9)  # In doubt the plan stays, the user sees it before applying
+
+
+def move_reading(client, llm, start, *replies, prompt="Move it, an hour earlier", choice="user"):
+    """Move a task from the first start to the second and return what the plan makes of it, and the warnings."""
+    task = create_task(client, "Reading", start[0])
+    llm(plan({**update(task, start_time=start[1].isoformat()), "time_choice": choice}), *replies)
+    reply = ask(client, prompt)
+    assert reply["success"], reply
+    return datetime.fromisoformat(reply["plan"]["actions"][0]["set"]["start_time"]), reply["plan"]["warnings"]
+
+
+SHIFT = {"shift_words": "an hour earlier", "shift_minutes": -60}
+
+
+@pytest.mark.parametrize("number", [1, "1", "Reading", "reading ", None])
+def test_shift_counts_when_the_model_names_the_task_in_another_way(client, llm, number):
+    reply = {"tasks": [{"n": number, **SHIFT}]}
+    assert move_reading(client, llm, (at(1, 18), at(2, 8)), reply) == (at(2, 17), [])
+
+
+def test_row_about_another_task_does_not_count(client, llm):
+    reply = {"tasks": [{"n": 1, **SHIFT}, {"n": 2, "clock_words": "Move it"}]}
+    assert move_reading(client, llm, (at(1, 18), at(2, 8)), reply) == (at(2, 17), [])
+
+
+def test_shift_counts_when_the_model_left_the_old_time(client, llm):
+    assert move_reading(client, llm, (at(1, 18), at(2, 18)), wishes(SHIFT)) == (at(2, 17), [])
+
+
+def test_question_about_a_move_is_asked_again(client, llm):
+    bad = {"tasks": [{"n": 1, "shift_words": "an hour earlier", "shift_minutes": "an hour"}]}
+    assert move_reading(client, llm, (at(1, 18), at(2, 8)), bad, wishes(SHIFT)) == (at(2, 17), [])
+
+
+def test_doubt_about_the_time_of_a_move_is_shown(client, llm):
+    start, [warning] = move_reading(client, llm, (at(1, 18), at(2, 8)), "no answer")
+    assert start == at(2, 8)
+    assert warning.startswith("Check the time of 'Reading'")
+
+
+def test_titles_tell_two_moves_apart(client, llm):
+    other = create_task(client, "Sport", at(1, 15))
+    second = {**update(other, start_time=at(2, 6).isoformat()), "time_choice": "user"}
+    reply = {"tasks": [{"n": "Sport", **SHIFT}, {"n": "Something", **SHIFT}]}
+    task = create_task(client, "Reading", at(1, 18))
+    llm(plan({**update(task, start_time=at(2, 8).isoformat()), "time_choice": "user"}, second), reply)
+    answer = ask(client, "Move them, Sport an hour earlier")["plan"]
+    assert [action["set"]["start_time"] for action in answer["actions"]] == [
+        at(2, 8).isoformat(), at(2, 14).isoformat()]
+    [warning] = answer["warnings"]
+    assert "'Reading'" in warning
+
+
+@pytest.mark.parametrize("old, planned, minutes, expected", [
+    (at(1, 0, 30), at(3, 23, 30), -60, at(3, 23, 30)),  # The model did the sum, the named day stays
+    (at(1, 0, 30), at(3, 8), -60, at(2, 23, 30)),
+    (at(1, 23, 30), at(4, 0, 30), 60, at(4, 0, 30)),
+    (at(1, 23, 30), at(3, 9), 60, at(4, 0, 30)),
+])
+def test_shift_past_midnight_is_named(client, llm, old, planned, minutes, expected):
+    words = "an hour later" if minutes > 0 else "an hour earlier"
+    shift = {"shift_words": words, "shift_minutes": minutes}
+    start, [warning] = move_reading(client, llm, (old, planned), wishes(shift), prompt=f"Move it, {words}")
+    assert start == expected
+    assert warning.startswith("Check the day of 'Reading'")
+    assert f"{expected:%a, %b} {expected.day}" in warning
+
+
+@pytest.mark.parametrize("pattern", [{"days": 3}, {"days": None}, {}, None, [1], "Mon"])
+def test_wrong_template_of_an_older_version_does_not_stop_the_assistant(client, db, llm, pattern):
+    db.add(RecurringTemplate(title="Wrong", time=time(12, 30), duration_minutes=30,
+                             recurrence_type="weekly", recurrence_pattern=pattern))
+    db.commit()
+    llm(plan(create("A", at(1, 9))))
+    reply = ask(client)
+    assert reply["success"], reply
+
+
+@pytest.mark.parametrize("number", [0, 7, "Sport"])
+def test_row_about_an_unknown_task_leaves_a_warning(client, llm, number):
+    start, [warning] = move_reading(client, llm, (at(1, 18), at(2, 18)), {"tasks": [{"n": number, **SHIFT}]})
+    assert start == at(2, 18)
+    assert warning.startswith("Check the time of 'Reading'")
+
+
+LONGER = "на шесть с половиной часов позже"
+
+
+@pytest.mark.parametrize("row", [
+    {"shift_words": LONGER, "shift_minutes": 195}, {"shift_words": LONGER}, {"shift_minutes": 390},
+    {"shift_words": "половиной часов позже", "shift_minutes": 30}, {"shift_words": "позже"}, {"clock_words": LONGER},
+    {"clock_words": LONGER, "shift_words": LONGER, "shift_minutes": -390},
+    {"shift_words": "six and a half hours later", "shift_minutes": 390},
+])
+@pytest.mark.parametrize("planned, choice", [((2, 12, 30), "user"), ((2, 9), "user"), ((2, 9), "same"), ((1, 11), "user")])
+def test_the_app_does_the_sum_of_a_shift(client, llm, row, planned, choice):
+    start, warnings = move_reading(
+        client, llm, (at(1, 9), at(*planned)), wishes(row), prompt=f"Перенеси Reading {LONGER}", choice=choice)
+    assert (start, warnings) == (at(planned[0], 15, 30), [])
+
+
+@pytest.mark.parametrize("row", [{"shift_minutes": 45}, {}])
+def test_incomplete_answer_about_a_shift_is_shown(client, llm, row):
+    start, [warning] = move_reading(
+        client, llm, (at(1, 9), at(2, 15, 30)), wishes(row), prompt=f"Перенеси Reading {LONGER}")
+    assert start == at(2, 15, 30)
+    assert "not sure" in warning
+
+
+def test_shift_in_a_language_the_app_cannot_read_is_shown(client, llm):
+    words = "o tri hodiny neskôr"
+    start, [warning] = move_reading(
+        client, llm, (at(1, 9), at(2, 9)), wishes({"shift_words": words, "shift_minutes": 95}), prompt=words)
+    assert start == at(2, 10, 35)
+    assert warning == "Check the time of 'Reading': the assistant took the shift for 1 h 35 min later."
+
+
+@pytest.mark.parametrize("words, minutes", [
+    ("на день позже", None), ("на день позже", 1440), ("на день позже", 0), ("a week later", 10080), (None, 0), (None, None),
+])
+def test_days_do_not_shift_the_clock(client, llm, words, minutes):
+    row = {"shift_words": words, "shift_minutes": minutes}
+    prompt = f"Reading {words or 'to Friday'}"
+    assert move_reading(client, llm, (at(1, 18), at(2, 9)), wishes(row), prompt=prompt) == (at(2, 18), [])
+
+
+def test_shift_of_one_task_does_not_touch_another(client, llm):
+    sport, call = create_task(client, "Sport", at(1, 18)), create_task(client, "Call", at(1, 12))
+    llm(plan({**update(sport, start_time=at(3, 18).isoformat()), "time_choice": "same"},
+             {**update(call, start_time=at(1, 9).isoformat()), "time_choice": "user"}),
+        {"tasks": [{"n": 1}, {"n": 2, **SHIFT}]})
+    answer = ask(client, "Sport to another day at the same time, Call an hour earlier")["plan"]
+    assert [a["set"]["start_time"] for a in answer["actions"]] == [at(3, 18).isoformat(), at(1, 11).isoformat()]
+    assert answer["warnings"] == []
+
+
+@pytest.mark.parametrize("planned, day_text, expected", [
+    ((4, 23, 30), 4, (3, 23, 30)), ((3, 23, 30), 4, (3, 23, 30)), ((4, 8), 4, (3, 23, 30)),  # The named day decides
+    ((1, 8), None, (0, 23, 30)),  # Stays on its day
+])
+@pytest.mark.parametrize("is_iso", [True, False])
+def test_named_day_decides_about_a_shift_past_midnight(client, llm, planned, day_text, expected, is_iso):
+    if expected[0] == 0 and datetime.now() > at(0, 23, 0):
+        pytest.skip("The time would be in the past")
+    name = "" if day_text is None else str(day(day_text)) if is_iso else f"{day(day_text).day} числа"
+    start, [warning] = move_reading(
+        client, llm, (at(1, 0, 30), at(*planned)), wishes({"shift_words": "на час раньше", "shift_minutes": -60}),
+        prompt=f"Перенеси Reading {name} на час раньше")
+    assert start == at(*expected)
+    first, last = day(expected[0]), day(expected[0] + 1)
+    assert f"from {first:%a, %b} {first.day} to {last:%a, %b} {last.day}" in warning
+
+
+def delete_report(client):
+    task = create_task(client, "Report", at(2, 11))
+    return apply(client, {"type": "delete_task", "task_id": task["id"]})["undo_id"]
+
+
+def undo_by_id(client, undo_id):
+    return client.post("/api/ai/undo", json={"undo_id": undo_id})
+
+
+def test_undo_ends_with_an_import_but_not_with_a_failed_one(client):
+    file = {"version": 1, "exported_at": "2026-01-01T00:00:00", "scheduled": []}
+    undo_id = delete_report(client)
+    assert client.post("/api/data/import", json={**file, "scheduled": [{}]}).status_code == 422
+    assert undo_by_id(client, undo_id).status_code == 204
+    undo_id = delete_report(client) if not get_week(client, day(2)) else apply(
+        client, {"type": "delete_task", "task_id": get_week(client, day(2))[0]["id"]})["undo_id"]
+    assert client.post("/api/data/import", json=file).status_code == 200
+    assert undo_by_id(client, undo_id).status_code == 409
+
+
+def test_undo_takes_only_an_unchanged_occurrence_out_of_the_way(client):
+    undo_id = delete_report(client)
+    create_template(client, "Meeting", time="11:00")
+    [meeting] = [t for t in get_week(client, day(2)) if t["start_time"] == str(at(2, 11))]
+    client.put(f"/api/tasks/{meeting['id']}", json={"description": "Only address"})
+    reply = undo_by_id(client, undo_id)
+    assert (reply.status_code, "'Meeting' now takes the time" in reply.json()["detail"]) == (409, True)
+    client.put(f"/api/tasks/{meeting['id']}", json={"description": ""})
+    assert undo_by_id(client, undo_id).status_code == 204
+    assert [t["title"] for t in get_week(client, day(2)) if t["start_time"] == str(at(2, 11))] == ["Report"]
+
+
+def test_undo_of_a_new_recurring_task_keeps_what_the_user_wrote_into_it(client):
+    applied = apply(client, {"type": "create_recurring", "template": {
+        "title": "Gym", "time": "11:00", "duration_minutes": 60, "days": ["Daily"]}})
+    task = get_week(client, day(2))[-1]
+    client.put(f"/api/tasks/{task['id']}", json={"description": "Bring shoes"})
+    assert undo_by_id(client, applied["undo_id"]).status_code == 409
+    assert client.get(f"/api/tasks/{task['id']}").json()["description"] == "Bring shoes"
+    client.put(f"/api/tasks/{task['id']}", json={"description": None})
+    assert undo_by_id(client, applied["undo_id"]).status_code == 204
+    assert get_week(client, day(2)) == []
+
+
+HOUR_EARLIER = {"shift_words": "на час раньше", "shift_minutes": -60}
+TWO_HOURS_LATER = {"shift_words": "на два часа позже", "shift_minutes": 120}
+
+
+def plan_moves(client, llm, message, tasks, *replies, history=()):
+    """Move tasks from the first start to the second. Returns the new starts, the warnings and the number of questions."""
+    created = [create_task(client, title, old) for title, old, *_ in tasks]
+    calls = llm(plan(*[
+        {**update(task, start_time=new.isoformat()), "time_choice": (*choice, "user")[0]}
+        for task, (_, _, new, *choice) in zip(created, tasks)
+    ]), *replies)
+    earlier = [
+        {"prompt": text, "applied": False, "plan": plan(update(created[0], start_time=start.isoformat()))}
+        for text, start in history
+    ]
+    reply = client.post("/api/ai/plan", json={"prompt": message, "history": earlier}).json()
+    assert reply["success"], reply
+    starts = [datetime.fromisoformat(action["set"]["start_time"]) for action in reply["plan"]["actions"]]
+    return starts, reply["plan"]["warnings"], len(calls) - 1
+
+
+GYM_AND_CALL = [("Gym", at(1, 18), at(3, 17)), ("Call", at(1, 10), at(2, 12))]
+BOTH_SHIFTS = f"Перенеси Gym на {day(3)} на час раньше, а Call на {day(2)} на два часа позже"
+
+
+@pytest.mark.parametrize("gym_rows", [
+    [], [{"n": 1}], [{"n": 1, **HOUR_EARLIER}, {"n": "Gym", **TWO_HOURS_LATER}],
+    [{"n": 1, **HOUR_EARLIER}, {"n": 1, "clock_words": "Gym"}],
+])
+@pytest.mark.parametrize("choice", ["user", "same"])
+def test_shift_that_no_row_explains_is_asked_about_and_shown(client, llm, gym_rows, choice):
+    tasks = [(*GYM_AND_CALL[0], choice), GYM_AND_CALL[1]]
+    reply = {"tasks": [*gym_rows, {"n": 2, **TWO_HOURS_LATER}]}
+    starts, [warning], questions = plan_moves(client, llm, BOTH_SHIFTS, tasks, reply)
+    assert (starts, questions) == ([at(3, 17), at(2, 12)], 2)
+    assert "'Gym'" in warning
+
+
+def test_second_answer_about_a_missing_shift_counts(client, llm):
+    tasks = [("Gym", at(1, 18), at(3, 9)), GYM_AND_CALL[1]]
+    second = {"n": 2, **TWO_HOURS_LATER}
+    replies = {"tasks": [{"n": 1}, second]}, {"tasks": [{"n": 1, **HOUR_EARLIER}, second]}
+    assert plan_moves(client, llm, BOTH_SHIFTS, tasks, *replies) == ([at(3, 17), at(2, 12)], [], 2)
+
+
+def test_equal_rows_about_a_task_are_one(client, llm):
+    rows = [{"n": 1, **HOUR_EARLIER}, {"n": "Gym", **HOUR_EARLIER}, {"n": 1}, {"n": 2, **TWO_HOURS_LATER}]
+    assert plan_moves(client, llm, BOTH_SHIFTS, GYM_AND_CALL, {"tasks": rows}) == ([at(3, 17), at(2, 12)], [], 1)
+
+
+def test_shifts_of_two_tasks_mixed_up_are_shown(client, llm):
+    reply = {"tasks": [{"n": 1, **TWO_HOURS_LATER}, {"n": 2, **HOUR_EARLIER}]}
+    starts, warnings, questions = plan_moves(client, llm, BOTH_SHIFTS, GYM_AND_CALL, reply)
+    assert (len(warnings), questions) == (2, 2)
+
+
+def test_task_that_only_changes_its_day_needs_no_warning_beside_a_shift(client, llm):
+    tasks = [("Gym", at(1, 18), at(3, 9)), GYM_AND_CALL[1]]
+    message = f"Gym на {day(3)}, а Call на {day(2)} на два часа позже"
+    reply = {"tasks": [{"n": 1}, {"n": 2, **TWO_HOURS_LATER}]}
+    assert plan_moves(client, llm, message, tasks, reply) == ([at(3, 18), at(2, 12)], [], 1)
+
+
+@pytest.mark.parametrize("day_words, start", [
+    (None, (3, 23, 30)), (f"на {day(3)}", (2, 23, 30)),  # The model says that the date is about the train
+])
+@pytest.mark.parametrize("is_first", [True, False])
+def test_date_of_another_task_does_not_move_a_shift_past_midnight(client, llm, day_words, start, is_first):
+    tasks = [("Train", at(4, 0, 30), at(3, 23, 30)), ("Call", at(1, 12), at(3, 14))]
+    rows = [{**HOUR_EARLIER, "day_words": day_words}, {"clock_words": "в 14:00"}]
+    message = [f"Train {day_words or ''} на час раньше", f"Call на {day(3)} в 14:00"]
+    if not is_first:
+        tasks, rows, message = tasks[::-1], rows[::-1], message[::-1]
+    reply = {"tasks": [{"n": n, **row} for n, row in enumerate(rows, 1)]}
+    starts, [warning], _ = plan_moves(client, llm, ", а ".join(message), tasks, reply)
+    assert starts[0 if is_first else 1] == at(*start)
+    assert "'Train'" in warning
+
+
+def test_same_day_words_for_two_tasks_do_not_move_a_right_plan(client, llm):
+    tasks = [("Train", at(4, 0, 30), at(3, 23, 30)), ("Call", at(1, 12), at(3, 14))]
+    words = {"day_words": f"на {day(3)}"}
+    reply = {"tasks": [{"n": 1, **HOUR_EARLIER, **words}, {"n": 2, "clock_words": "в 14:00", **words}]}
+    starts, warnings, _ = plan_moves(client, llm, f"Train на час раньше, а Call на {day(3)} в 14:00", tasks, reply)
+    assert starts[0] == at(3, 23, 30) and len(warnings) == 1
+
+
+FIRST = f"Перенеси Sport на {day(3)} на час раньше"
+
+
+@pytest.mark.parametrize("message, planned, row, expected, warnings", [
+    ("Нет, оставь 18:00", (3, 18), HOUR_EARLIER, (3, 18), 0),
+    ("No, keep the original time", (3, 18), HOUR_EARLIER, (3, 18), 1),
+    (f"Лучше на {day(4)}", (4, 9), HOUR_EARLIER, (4, 17), 0),  # The shift still holds
+    ("Нет, на два часа раньше", (3, 16), HOUR_EARLIER, (3, 16), 1),
+    ("Нет, на два часа раньше", (3, 9), {"shift_words": "на два часа раньше", "shift_minutes": -120}, (3, 16), 1),
+    ("Нет, на два часа раньше", (3, 16), {"shift_words": "на два часа раньше", "shift_minutes": -120}, (3, 16), 0),
+    ("Ещё на полчаса раньше", (3, 16, 30), {"shift_words": "на полчаса раньше", "shift_minutes": -30}, (3, 16, 30), 0),
+])
+def test_last_message_goes_before_the_earlier_ones(client, llm, message, planned, row, expected, warnings):
+    starts, found, _ = plan_moves(
+        client, llm, message, [("Sport", at(1, 18), at(*planned))], wishes(row), history=[(FIRST, at(3, 17))])
+    assert (starts, len(found)) == ([at(*expected)], warnings)
+
+
+@pytest.mark.parametrize("compared_with, expected", [("the call", 11), ("now", 17)])
+def test_time_compared_with_another_task_is_not_a_shift_of_the_old_time(client, llm, compared_with, expected):
+    message = f"Move Gym to {day(3)}, an hour earlier than {compared_with}"
+    create_task(client, "Call", at(3, 12))
+    assert plan_moves(client, llm, message, [("Gym", at(1, 18), at(3, 11))], wishes(SHIFT)) == ([at(3, expected)], [], 1)
+
+
+def test_sum_that_the_plan_and_the_answer_see_in_another_way_is_shown(client, llm):
+    row = {"shift_words": LONGER, "shift_minutes": 195}
+    starts, [warning], _ = plan_moves(client, llm, f"Gym {LONGER}", [("Gym", at(1, 9), at(2, 12, 15))], wishes(row))
+    assert starts == [at(2, 15, 30)]
+    assert "6 h 30 min later" in warning
+
+
+@pytest.mark.parametrize("row", [{"shift_words": "на 1 час, 30 минут позже", "shift_minutes": 90}, {}])
+@pytest.mark.parametrize("new", [at(1, 12, 30), at(3, 12, 30)])
+def test_shift_that_is_not_clear_leaves_the_plan_and_a_warning(client, llm, row, new):
+    message = f"Перенеси Call на {new.date()} на 1 час, 30 минут позже"
+    starts, warnings, _ = plan_moves(client, llm, message, [("Call", at(1, 11), new)], wishes(row))
+    assert (starts, len(warnings)) == ([new], 1)
+
+
+CALL_ROW = {"shift_words": "на час раньше", "shift_minutes": -60}
+
+
+@pytest.mark.parametrize("words, planned, expected, warnings", [
+    ("на час раньше звонка", 13, 13, 0),
+    ("на час раньше начала звонка", 13, 13, 0),
+    ("на час раньше, чем звонок", 13, 13, 0),
+    ("на час раньше звонка в 14:00", 13, 13, 0),
+    ("на час раньше 14:00", 13, 13, 0),
+    ("на час раньше звонка", 11, 11, 1),  # Not a time the app can explain, so the user looks at it
+    ("на час раньше обеда", 12, 12, 1),
+    ("на час раньше", 11, 17, 0),
+    ("на час раньше", 13, 17, 0),  # Nothing in the message is about the call
+    ("на час раньше, звонок не трогай", 13, 17, 0),
+])
+def test_shift_counts_from_what_the_message_says(client, llm, words, planned, expected, warnings):
+    create_task(client, "Звонок", at(1, 14))
+    starts, found, _ = plan_moves(
+        client, llm, f"Перенеси тренировку {words}", [("Тренировка", at(1, 18), at(1, planned))], wishes(CALL_ROW))
+    assert (starts, len(found)) == ([at(1, expected)], warnings)
+
+
+@pytest.mark.parametrize("message, words", [
+    ("Move gym to one hour before the call", "one hour before"), ("Presuň gym hodinu pred call", "hodinu pred"),
+    ("Перенеси gym за час до call", "за час до"),
+])
+def test_shift_the_app_cannot_read_leaves_a_plan_that_fits_another_task(client, llm, message, words):
+    create_task(client, "Call", at(2, 14))
+    row = {"shift_words": words, "shift_minutes": -60}
+    starts, warnings, _ = plan_moves(client, llm, message, [("Gym", at(1, 18), at(2, 13))], wishes(row))
+    assert starts == [at(2, 13)] and len(warnings) <= 1
+
+
+@pytest.mark.parametrize("row", [{"shift_minutes": -60}, HOUR_EARLIER])
+@pytest.mark.parametrize("message, warnings", [("Оставь 18:00", 0), ("Перенеси без сдвига", 1)])
+def test_shift_of_an_earlier_message_does_not_come_back(client, llm, row, message, warnings):
+    starts, found, _ = plan_moves(
+        client, llm, message, [("Sport", at(1, 18), at(3, 18))], wishes(row), history=[(FIRST, at(3, 17))])
+    assert (starts, len(found)) == ([at(3, 18)], warnings)
+
+
+@pytest.mark.parametrize("gym_row", [TWO_HOURS_LATER, {"shift_minutes": 120}])
+def test_shift_beside_the_name_of_another_task_belongs_to_that_task(client, llm, gym_row):
+    tasks = [("Gym", at(1, 18), at(3, 18)), GYM_AND_CALL[1]]
+    message = f"Gym на {day(3)} без изменения времени, а Call на {day(2)} на два часа позже"
+    starts, [warning], questions = plan_moves(
+        client, llm, message, tasks, {"tasks": [{"n": 1, **gym_row}, {"n": 2, **TWO_HOURS_LATER}]})
+    assert (starts, questions) == ([at(3, 18), at(2, 12)], 2)
+    assert "'Gym'" in warning
+
+
+@pytest.mark.parametrize("message", ["Gym и Call на {} на два часа позже", "Перенеси обе задачи на {} на два часа позже"])
+def test_one_shift_may_be_about_two_tasks(client, llm, message):
+    tasks = [("Gym", at(1, 18), at(2, 9)), ("Call", at(1, 10), at(2, 12))]
+    rows = {"tasks": [{"n": 1, **TWO_HOURS_LATER}, {"n": 2, **TWO_HOURS_LATER}]}
+    assert plan_moves(client, llm, message.format(day(2)), tasks, rows) == ([at(2, 20), at(2, 12)], [], 1)
+
+
+def test_same_shift_counted_from_two_times_needs_no_warning(client, llm):
+    create_task(client, "Звонок", at(1, 14))
+    tasks = [("Обед", at(1, 12), at(3, 11)), ("Тренировка", at(1, 18), at(1, 13))]
+    message = f"Обед на {day(3)} на час раньше, а тренировку на час раньше звонка"
+    reply = {"tasks": [{"n": 1, **HOUR_EARLIER}, {"n": 2, **HOUR_EARLIER}]}
+    assert plan_moves(client, llm, message, tasks, reply) == ([at(3, 11), at(1, 13)], [], 1)
+
+
+@pytest.mark.parametrize("message, planned, warnings", [
+    ("Gym на {} в 21:00", at(3, 21), 0), ("Gym на {} на час раньше звонка", at(3, 13), 1),
+])
+def test_plan_stays_when_the_answer_says_nothing_about_a_named_time(client, llm, message, planned, warnings):
+    create_task(client, "Звонок", at(3, 14))
+    starts, found, _ = plan_moves(client, llm, message.format(day(3)), [("Gym", at(1, 18), planned)], wishes({}))
+    assert (starts, len(found)) == ([planned], warnings)

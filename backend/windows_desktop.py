@@ -10,6 +10,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # Windows keeps here what the user switched off in Task Manager
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+THEME_KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 HIDDEN_FLAG = "--hidden"
 SW_RESTORE = 9
 NOTICE_MS = 10_000
@@ -70,6 +71,13 @@ def set_autostart(name: str, is_on: bool) -> None:
         _delete_value(RUN_KEY, name)
 
 
+def get_tray_icon() -> Path:
+    """The drawing has no background, so its colors have to suit the taskbar."""
+    # The apps have a theme of their own. Without the value the taskbar is dark
+    theme = "light" if _read_value(THEME_KEY, "SystemUsesLightTheme") else "dark"
+    return BACKEND_DIR / "assets" / f"tray-{theme}.ico"
+
+
 def use_own_identity(name: str) -> None:
     """Without this, notifications and the taskbar button are those of Python."""
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(name)
@@ -95,6 +103,7 @@ class Tray:
         self.should_stay = should_stay
         self.on_hidden = on_hidden
         self.icon = None
+        self.icon_path = None
         self.is_quitting = False
         self.is_ready = threading.Event()
         window.events.before_show += lambda: self._invoke(self._attach)
@@ -119,6 +128,7 @@ class Tray:
 
         clr.AddReference("System.Windows.Forms")
         clr.AddReference("System.Drawing")
+        from Microsoft.Win32 import SystemEvents
         from System.Windows.Forms import ContextMenuStrip, MouseButtons, NotifyIcon
 
         menu = ContextMenuStrip()
@@ -127,15 +137,34 @@ class Tray:
 
         self.icon = NotifyIcon()
         self.icon.Text = self.name
-        self.icon.Icon = self.window.native.Icon
+        self._update_icon()
         self.icon.ContextMenuStrip = menu
         self.icon.MouseClick += lambda _, args: self._show() if args.Button == MouseButtons.Left else None
         self.icon.BalloonTipClicked += lambda *_: self._show()
         self.icon.Visible = True
 
+        SystemEvents.UserPreferenceChanged += self._on_preferences_changed
         self.window.native.FormClosing += self._on_closing
-        self.window.native.FormClosed += lambda *_: self.icon.Dispose()  # Else it stays until the mouse passes
+        self.window.native.FormClosed += self._on_closed
         self.is_ready.set()
+
+    def _update_icon(self) -> None:
+        from System.Drawing import Icon
+        from System.Windows.Forms import SystemInformation
+
+        path = get_tray_icon()
+        if path != self.icon_path:
+            self.icon.Icon = Icon(str(path), SystemInformation.SmallIconSize)
+            self.icon_path = path
+
+    def _on_preferences_changed(self, *_) -> None:
+        self._invoke(self._update_icon)
+
+    def _on_closed(self, *_) -> None:
+        from Microsoft.Win32 import SystemEvents
+
+        SystemEvents.UserPreferenceChanged -= self._on_preferences_changed
+        self.icon.Dispose()  # Else it stays until the mouse passes
 
     def _on_closing(self, _, args) -> None:
         from System.Windows.Forms import CloseReason

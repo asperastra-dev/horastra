@@ -4,6 +4,7 @@ import { Lock, Repeat } from 'lucide-react'
 import { Task } from '../../types/task'
 import { getTaskColor } from '../../utils/taskColors'
 import TaskInfo from './TaskInfo'
+import { formatClock, parseTime } from '../../utils/date'
 import {
   beginGlobalDragInteraction,
   getCalendarDropTargetFromPoint,
@@ -51,14 +52,7 @@ const TaskBlock = ({
     height: number
   } | null>(null)
 
-  const formatTime = (dateString: string) => {
-    const value = new Date(dateString.replace(' ', 'T'))
-    return value.toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: timeFormat === '12h',
-    })
-  }
+  const formatTime = (dateString: string) => formatClock(parseTime(dateString), timeFormat)
 
   const isDone = task.status === 'done'
   const canDrag = !isContinued && !isDone && !task.is_fixed && !task.recurring_template_id
@@ -103,7 +97,7 @@ const TaskBlock = ({
           </div>
           {task.start_time && (
             <span className="whitespace-nowrap text-[10px] opacity-80">
-              {formatTime(task.start_time).split(' ')[0]}
+              {formatTime(task.start_time)}
             </span>
           )}
         </div>
@@ -271,6 +265,18 @@ const TaskBlock = ({
           ...style,
           pointerEvents: isDragging ? 'none' : 'auto',
           willChange: isDragging ? 'opacity' : 'auto',
+        }}
+        role="button"
+        tabIndex={isContinued ? -1 : 0}
+        aria-label={`${task.title}, ${task.start_time ? formatTime(task.start_time) : ''}`}
+        title={task.title}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return
+          e.preventDefault()
+          const { left, top } = e.currentTarget.getBoundingClientRect()
+          setDragStartX(left)
+          setDragStartY(top)
+          setShowInfo(true)
         }}
         onMouseDown={handleMouseDown}
         onContextMenu={(e) => {

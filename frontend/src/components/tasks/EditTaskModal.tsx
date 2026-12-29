@@ -2,6 +2,7 @@ import { useState, FormEvent } from 'react'
 import { Task, TaskCreate } from '../../types/task'
 import Backdrop from '../ui/Backdrop'
 import DateLimitFields from './DateLimitFields'
+import DurationInput from './DurationInput'
 import ReminderField from './ReminderField'
 
 type EditTaskModalProps = {
@@ -14,7 +15,7 @@ type EditTaskModalProps = {
 const EditTaskModal = ({ theme, task, onClose, onUpdate }: EditTaskModalProps) => {
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description || '')
-  const [durationMinutes, setDurationMinutes] = useState(task.duration_minutes || 60)
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(task.duration_minutes || 60)
   const [isFixed, setIsFixed] = useState(task.is_fixed || false)
   const [notBefore, setNotBefore] = useState(task.not_before ?? '')
   const [deadline, setDeadline] = useState(task.deadline ?? '')
@@ -30,7 +31,7 @@ const EditTaskModal = ({ theme, task, onClose, onUpdate }: EditTaskModalProps) =
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!title.trim()) return
+    if (!title.trim() || !durationMinutes) return
 
     setIsSubmitting(true)
     try {
@@ -55,8 +56,7 @@ const EditTaskModal = ({ theme, task, onClose, onUpdate }: EditTaskModalProps) =
 
   return (
     <Backdrop onClose={onClose}>
-      <div
-        className={`custom-scrollbar max-h-full w-full max-w-md overflow-y-auto rounded-xl border p-6 shadow-xl ${bgClass} ${borderClass}`}
+      <div role="dialog" aria-modal="true" aria-label="Edit task" className={`custom-scrollbar max-h-full w-full max-w-md overflow-y-auto rounded-xl border p-6 shadow-xl ${bgClass} ${borderClass}`}
       >
         <h2 className={`mb-4 text-xl font-semibold ${textClass}`}>
           Edit Task
@@ -95,18 +95,13 @@ const EditTaskModal = ({ theme, task, onClose, onUpdate }: EditTaskModalProps) =
 
           {/* Duration */}
           <div>
-            <label className={`mb-1 block text-sm font-medium ${textClass}`}>
+            <label htmlFor="edit-duration" className={`mb-1 block text-sm font-medium ${textClass}`}>
               Duration (minutes)
             </label>
-            <input
-              type="text"
-              inputMode="numeric"
+            <DurationInput
+              id="edit-duration"
               value={durationMinutes}
-              onChange={(e) => {
-                const val = e.target.value.replace(/\D/g, '')
-                setDurationMinutes(parseInt(val) || 60)
-              }}
-              placeholder="60"
+              onChange={setDurationMinutes}
               className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-500 ${inputClass}`}
             />
           </div>
@@ -149,7 +144,7 @@ const EditTaskModal = ({ theme, task, onClose, onUpdate }: EditTaskModalProps) =
             </button>
             <button
               type="submit"
-              className="flex-1 rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-700 disabled:opacity-50"
+              className="flex-1 rounded-lg bg-accent-700 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-800 disabled:opacity-50"
               disabled={isSubmitting || !title.trim()}
             >
               {isSubmitting ? 'Saving...' : 'Save Changes'}

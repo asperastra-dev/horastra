@@ -1,39 +1,39 @@
-import React, { useState } from 'react';
-import { dataTransferApi, EXPORT_SECTIONS, ExportFile, SECTION_LABELS } from '../../api/dataTransfer';
+import React, { useRef, useState } from 'react';
+import { dataTransferApi, EXPORT_SECTIONS, ExportFile, ImportResult, SECTION_LABELS } from '../../api/dataTransfer';
+import { useCalendarStore } from '../../store/useCalendarStore';
 import { useToastStore } from '../../store/useToastStore';
 import Backdrop from '../ui/Backdrop';
 
 interface ImportModalProps {
-  isOpen: boolean;
   onClose: () => void;
   theme: 'dark' | 'light';
-  onImported: () => void;
+  onImported: (file: ExportFile) => void;
 }
 
-export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme, onImported }) => {
+export const ImportModal: React.FC<ImportModalProps> = ({ onClose, theme, onImported }) => {
   const [data, setData] = useState<ExportFile | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null); // Only if something needs to be read
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const chosenFile = useRef<File | undefined>(undefined); // A big file may be read after a later choice
   const addToast = useToastStore((state) => state.addToast);
-
-  const handleClose = () => {
-    setData(null);
-    setError(null);
-    onClose();
-  };
+  const timeFormat = useCalendarStore((state) => state.timeFormat);
 
   const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    chosenFile.current = file;
     setData(null);
     setError(null);
     if (!file) return;
 
     try {
-      const parsed = JSON.parse(await file.text());
+      const text = await file.text();
+      if (chosenFile.current !== file) return;
+      const parsed = JSON.parse(text);
       if (!EXPORT_SECTIONS.some((section) => parsed?.[section])) throw new Error();
       setData(parsed);
     } catch {
-      setError('This is not a file exported from this application');
+      if (chosenFile.current === file) setError('This is not a file exported from this application');
     }
   };
 
@@ -43,10 +43,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme
     setImporting(true);
     setError(null);
     try {
-      await dataTransferApi.importData(data);
-      addToast('Data imported', 'success');
-      onImported();
-      handleClose();
+      const imported = await dataTransferApi.importData(data, timeFormat);
+      onImported(data);
+      if (imported.messages.length > 0) {
+        setResult(imported);
+      } else {
+        addToast(`Data imported\nYour previous data is in ${imported.backup}`, 'success');
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to import data');
     } finally {
@@ -54,11 +58,47 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme
     }
   };
 
-  if (!isOpen) return null;
-
   const bgClass = theme === 'dark' ? 'bg-slate-900' : 'bg-white';
   const borderClass = theme === 'dark' ? 'border-slate-700' : 'border-slate-300';
   const textClass = theme === 'dark' ? 'text-slate-100' : 'text-slate-900';
+
+  if (result) {
+    return (
+      <Backdrop onClose={onClose} className="z-[9999]">
+        <div
+          role="dialog"
+          aria-label="Data imported"
+          className={`${bgClass} ${textClass} custom-scrollbar max-h-full w-full max-w-md overflow-y-auto rounded-2xl border p-6 shadow-2xl ${borderClass}`}
+        >
+          <h2 className="mb-4 text-xl font-bold">Data imported, with changes</h2>
+          <div className="space-y-4 text-sm">
+            {result.messages.map((message) => {
+              const [title, ...details] = message.split('\n');
+              return (
+                <div key={title}>
+                  <p className="font-medium">{title}</p>
+                  {details.length > 0 && (
+                    <ul className="mt-1 list-disc break-words pl-5">
+                      {details.map((line, index) => <li key={index}>{line}</li>)}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+            <p className="break-words text-slate-600 dark:text-slate-400">
+              To go back, import the copy of your previous data: {result.backup}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="mt-6 w-full rounded-lg bg-accent-700 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-800"
+          >
+            Close
+          </button>
+        </div>
+      </Backdrop>
+    );
+  }
 
   return (
     <Backdrop onClose={importing ? undefined : onClose} className="z-[9999]">
@@ -69,8 +109,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme
               Import Data
             </h2>
             <button
-              onClick={handleClose}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-2xl leading-none"
+              onClick={onClose}
+              disabled={importing}
+              aria-label="Close"
+              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-2xl leading-none disabled:cursor-not-allowed disabled:opacity-50"
             >
               ×
             </button>
@@ -91,7 +133,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme
                 type="file"
                 accept=".json"
                 onChange={handleFile}
-                className={`w-full px-3 py-2 text-sm rounded-lg border ${borderClass} ${textClass} file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-accent-600 file:text-on-accent hover:file:bg-accent-700 file:cursor-pointer cursor-pointer`}
+                disabled={importing}
+                className={`w-full disabled:opacity-50 px-3 py-2 text-sm rounded-lg border ${borderClass} ${textClass} file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-accent-600 file:text-on-accent hover:file:bg-accent-700 file:cursor-pointer cursor-pointer`}
               />
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
                 Only .json files exported from this application are supported
@@ -126,8 +169,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme
             <div className="flex gap-3 pt-2">
               <button
                 type="button"
-                onClick={handleClose}
-                className={`flex-1 rounded-lg border px-4 py-2 text-sm font-medium transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 ${borderClass} ${textClass}`}
+                onClick={onClose}
+                disabled={importing}
+                className={`flex-1 rounded-lg border px-4 py-2 text-sm font-medium transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800 ${borderClass} ${textClass}`}
               >
                 Cancel
               </button>
@@ -135,7 +179,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ isOpen, onClose, theme
                 type="button"
                 onClick={handleImport}
                 disabled={!data || importing}
-                className="flex-1 rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 rounded-lg bg-accent-700 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-800 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {importing ? 'Importing...' : 'Replace and Import'}
               </button>

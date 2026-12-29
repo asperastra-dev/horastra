@@ -41,7 +41,9 @@ datas = [("../frontend/dist", "frontend"), (".env.example", ".")]
 hiddenimports = collect_submodules("app")
 # Only optional imports ask for setuptools, and it brings an LGPL library along
 excludes = ["pytest", "tkinter", "setuptools", "_distutils_hack", "pkg_resources"]
-if not IS_WINDOWS:
+if IS_WINDOWS:
+    datas.append(("assets/tray-*.ico", "assets"))
+else:
     datas.append(("assets/icon.png", "assets"))
     hiddenimports.append("webview.platforms.qt")
     # The app has Qt instead of GTK. readline is for a console and under the GPL

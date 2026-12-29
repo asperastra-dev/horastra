@@ -2,6 +2,26 @@ from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
 
 from app.models.settings import MAX_REMINDER_MINUTES, REMINDERS_OFF
+from app.schemas.task import Title
+
+
+def check_recurrence(recurrence_type: str, pattern: Any) -> None:
+    """Raises ValueError unless the pattern names the days that its type needs."""
+    if recurrence_type == "weekly":
+        key, first, last, meaning = "days", 0, 6, "days from 0 (Monday) to 6 (Sunday)"
+    elif recurrence_type == "monthly":
+        key, first, last, meaning = "dates", 1, 31, "dates from 1 to 31"
+    else:
+        return
+    numbers = pattern.get(key) if isinstance(pattern, dict) else None
+    is_valid = (
+        isinstance(numbers, list)
+        and numbers
+        and all(type(number) is int and first <= number <= last for number in numbers)
+        and len(set(numbers)) == len(numbers)
+    )
+    if not is_valid:
+        raise ValueError(f"A {recurrence_type} recurring task needs a list of {meaning}, each one once")
 
 
 class RecurringTemplateBase(BaseModel):
@@ -19,12 +39,12 @@ class RecurringTemplateBase(BaseModel):
 
 class RecurringTemplateCreate(RecurringTemplateBase):
     """Schema for creating a new recurring task template"""
-    pass
+    title: Title
 
 
 class RecurringTemplateUpdate(BaseModel):
     """Schema for updating a recurring task template (all fields optional)"""
-    title: Optional[str] = Field(None, min_length=1, max_length=255)
+    title: Optional[Title] = None
     description: Optional[str] = None
     duration_minutes: Optional[int] = Field(None, gt=0)
     is_fixed: Optional[bool] = None

@@ -32,7 +32,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
       confirmBtn: 'bg-yellow-600 hover:bg-yellow-700 text-white',
     },
     info: {
-      confirmBtn: 'bg-accent-600 hover:bg-accent-700 text-on-accent',
+      confirmBtn: 'bg-accent-700 hover:bg-accent-800 text-on-accent',
     },
   };
 
@@ -40,14 +40,14 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
   return (
     <Backdrop onClose={onCancel} className="z-[9999]">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700">
+      <div role="dialog" aria-modal="true" aria-label={title} className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700">
         <div className="p-6">
           <div className="flex items-start gap-4">
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
                 {title}
               </h3>
-              <p className="text-sm text-slate-600 dark:text-slate-300">
+              <p className="whitespace-pre-line text-sm text-slate-600 [overflow-wrap:anywhere] dark:text-slate-300">
                 {message}
               </p>
             </div>

@@ -4,7 +4,8 @@ import TaskBlock from './TaskBlock'
 import TimeGrid, { HOUR_HEIGHT } from './TimeGrid'
 import { Task } from '../../types/task'
 import { useCalendarStore } from '../../store/useCalendarStore'
-import { formatDate, parseTime, touchesDay } from '../../utils/date'
+import { formatClock, formatDate, isWorkingHour, parseTime, touchesDay } from '../../utils/date'
+import { getColumns } from '../../utils/columns'
 import { PlanPreview } from '../../utils/planPreview'
 
 const PIXELS_PER_MINUTE = HOUR_HEIGHT / 60
@@ -19,6 +20,7 @@ type DayColumnProps = {
   tasks: Task[]
   preview: PlanPreview | null
   onTaskContextMenu?: (e: MouseEvent, taskId: string, taskTitle: string) => void
+  onTimeSlotClick?: (date: Date, hour: number, minute: number) => void
   onTimeSlotContextMenu?: (e: MouseEvent, date: Date, hour: number, minute: number) => void
   onDragTask?: (taskId: string, newStartTime: Date) => void
   onDropToBacklog?: (taskId: string) => void
@@ -35,6 +37,7 @@ const DayColumn = ({
   tasks,
   preview,
   onTaskContextMenu,
+  onTimeSlotClick,
   onTimeSlotContextMenu,
   onDragTask,
   onDropToBacklog,
@@ -60,16 +63,20 @@ const DayColumn = ({
   const endHour = hours[hours.length - 1] + 1
   const toOffset = (minutes: number) => (minutes - startHour * 60) * PIXELS_PER_MINUTE
 
-  const isWorkingHour = (hour: number): boolean => {
+  const isShownAsWorking = (hour: number): boolean => {
     if (!showNonWorkingTime || !settings) return true
     if (settings.weekend_days.includes(dayIndex)) return false
-    return hour >= parseInt(settings.work_start_time) && hour < parseInt(settings.work_end_time)
+    return isWorkingHour(hour, settings)
   }
 
   // Only the part on this day
+  const getMinutes = (start: Date, end: Date) => ({
+    first: formatDate(start) < dateKey ? 0 : minutesOfDay(start),
+    last: formatDate(end) > dateKey ? 24 * 60 : minutesOfDay(end),
+  })
+
   const getBlockStyle = (start: Date, end: Date): CSSProperties => {
-    const first = formatDate(start) < dateKey ? 0 : minutesOfDay(start)
-    const last = formatDate(end) > dateKey ? 24 * 60 : minutesOfDay(end)
+    const { first, last } = getMinutes(start, end)
     return {
       top: toOffset(first) + 1,
       height: (last - first) * PIXELS_PER_MINUTE - 2,
@@ -77,9 +84,17 @@ const DayColumn = ({
     }
   }
 
-  const getTaskStyle = (task: Task): CSSProperties | undefined => {
-    if (!task.start_time || !task.end_time) return undefined
-    return getBlockStyle(parseTime(task.start_time), parseTime(task.end_time))
+  const timedTasks = tasks.filter((task) => task.start_time && task.end_time)
+  const columns = getColumns(
+    timedTasks.map((task) => getMinutes(parseTime(task.start_time!), parseTime(task.end_time!)))
+  )
+
+  const getTaskStyle = (task: Task, index: number): CSSProperties => {
+    const { column, count } = columns[index]
+    const style = getBlockStyle(parseTime(task.start_time!), parseTime(task.end_time!))
+    if (count === 1) return style
+    const left = `calc(${(column / count) * 100}% + 2px)`
+    return { ...style, left, right: 'auto', width: `calc(${100 / count}% - 4px)` }
   }
 
   const previewBlocks = (preview?.blocks ?? [])
@@ -103,30 +118,28 @@ const DayColumn = ({
         <TimeGrid
           hours={hours}
           disabled={isPast}
-          isWorkingHour={isWorkingHour}
-          onTimeSlotClick={(e, hour, minute) => onTimeSlotContextMenu?.(e, date, hour, minute)}
+          isWorkingHour={isShownAsWorking}
+          onTimeSlotClick={(hour, minute) => onTimeSlotClick?.(date, hour, minute)}
+          onTimeSlotContextMenu={(e, hour, minute) => onTimeSlotContextMenu?.(e, date, hour, minute)}
         />
 
-        {tasks.map((task) => {
-          const style = getTaskStyle(task)
-          return style && (
-            <TaskBlock
-              key={task.id}
-              task={task}
-              timeFormat={timeFormat}
-              theme={theme}
-              style={style}
-              isContinued={task.start_time!.slice(0, 10) < dateKey}
-              onContextMenu={onTaskContextMenu}
-              onDragTask={onDragTask}
-              onDropToBacklog={onDropToBacklog}
-              isDraggedTask={draggedTaskId === task.id.toString()}
-              isReplaced={preview?.replacedTaskIds.has(task.id)}
-              onDragStart={onDragStart}
-              onDragEnd={onDragEnd}
-            />
-          )
-        })}
+        {timedTasks.map((task, index) => (
+          <TaskBlock
+            key={task.id}
+            task={task}
+            timeFormat={timeFormat}
+            theme={theme}
+            style={getTaskStyle(task, index)}
+            isContinued={task.start_time!.slice(0, 10) < dateKey}
+            onContextMenu={onTaskContextMenu}
+            onDragTask={onDragTask}
+            onDropToBacklog={onDropToBacklog}
+            isDraggedTask={draggedTaskId === task.id.toString()}
+            isReplaced={preview?.replacedTaskIds.has(task.id)}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+          />
+        ))}
 
         {previewBlocks.map(({ key, title, start, end, minutes }) => (
           <div
@@ -138,12 +151,7 @@ const DayColumn = ({
             <p className="truncate text-[13px] font-semibold leading-tight">{title}</p>
             {minutes >= 45 && (
               <p className="truncate text-[11px] opacity-90">
-                {start.toLocaleTimeString('en-US', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: timeFormat === '12h',
-                })}
-                , {minutes} min
+                {formatClock(start, timeFormat)}, {minutes} min
               </p>
             )}
           </div>

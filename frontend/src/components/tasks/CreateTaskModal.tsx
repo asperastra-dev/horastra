@@ -1,9 +1,10 @@
 import { useState, FormEvent } from 'react'
 import { TaskCreate } from '../../types/task'
-import { formatDateTime } from '../../utils/date'
+import { formatClock, formatDateTime, getWorkingMinutes } from '../../utils/date'
 import { useCalendarStore } from '../../store/useCalendarStore'
 import Backdrop from '../ui/Backdrop'
 import DateLimitFields from './DateLimitFields'
+import DurationInput from './DurationInput'
 import ReminderField from './ReminderField'
 
 type CreateTaskModalProps = {
@@ -17,27 +18,29 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
   const settings = useCalendarStore(state => state.settings)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [durationMinutes, setDurationMinutes] = useState(60)
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(60)
   const [isFixed, setIsFixed] = useState(false)
   const [notBefore, setNotBefore] = useState('')
   const [deadline, setDeadline] = useState('')
+  const timeFormat = useCalendarStore((state) => state.timeFormat)
   const [reminder, setReminder] = useState<number | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  const start = defaultTime && new Date(new Date(defaultTime.date).setHours(defaultTime.hour, defaultTime.minute, 0, 0))
 
   // Check if task is outside working hours
   const isOutsideWorkingHours = (): boolean => {
     if (!defaultTime || !settings) return false
     
-    const workStartHour = parseInt(settings.work_start_time.split(':')[0])
-    const workEndHour = parseInt(settings.work_end_time.split(':')[0])
-    const taskHour = defaultTime.hour
-    const taskEndHour = defaultTime.hour + Math.ceil(durationMinutes / 60)
+    const working = getWorkingMinutes(settings)
+    const taskStart = defaultTime.hour * 60 + defaultTime.minute
+    const taskEnd = taskStart + (durationMinutes ?? 0)
     
     // Check if weekend
     const dayOfWeek = defaultTime.date.getDay() === 0 ? 6 : defaultTime.date.getDay() - 1
     const isWeekend = settings.weekend_days?.includes(dayOfWeek) || false
     
-    return isWeekend || taskHour < workStartHour || taskEndHour > workEndHour
+    return isWeekend || taskStart < working.start || taskEnd > working.end
   }
 
   const bgClass = theme === 'dark' ? 'bg-slate-900' : 'bg-white'
@@ -49,7 +52,7 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!title.trim()) return
+    if (!title.trim() || !durationMinutes) return
 
     setIsSubmitting(true)
     try {
@@ -87,17 +90,23 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
 
   return (
     <Backdrop onClose={onClose}>
-      <div
-        className={`custom-scrollbar max-h-full w-full max-w-md overflow-y-auto rounded-xl border p-6 shadow-xl ${bgClass} ${borderClass}`}
+      <div role="dialog" aria-modal="true" aria-label="Create task" className={`custom-scrollbar max-h-full w-full max-w-md overflow-y-auto rounded-xl border p-6 shadow-xl ${bgClass} ${borderClass}`}
       >
         <h2 className={`mb-4 text-xl font-semibold ${textClass}`}>
           Create New Task
           {defaultTime && (
             <span className="ml-2 text-sm font-normal text-slate-500">
-              at {defaultTime.hour.toString().padStart(2, '0')}:{defaultTime.minute.toString().padStart(2, '0')}
+              {defaultTime.date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })},{' '}
+              {formatClock(start!, timeFormat)}
             </span>
           )}
         </h2>
+
+        {start && start < new Date() && (
+          <p role="status" className="mb-4 text-sm font-medium text-red-700 dark:text-red-300">
+            This time has already passed
+          </p>
+        )}
 
         {/* Warning for outside working hours */}
         {isOutsideWorkingHours() && (
@@ -151,7 +160,7 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
 
           {/* Duration */}
           <div>
-            <label className={`mb-1 block text-sm font-medium ${textClass}`}>
+            <label htmlFor="create-duration" className={`mb-1 block text-sm font-medium ${textClass}`}>
               Duration (minutes)
             </label>
             <div className="flex gap-2">
@@ -162,7 +171,7 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
                   onClick={() => setDurationMinutes(min)}
                   className={`flex-1 rounded-lg border px-3 py-2 text-sm transition-colors ${
                     durationMinutes === min
-                      ? 'border-accent-500 bg-accent-500/20 text-accent-600'
+                      ? 'border-accent-600 bg-accent-500/20 font-medium text-accent-800 dark:text-accent-200'
                       : theme === 'dark'
                       ? 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
                       : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -172,12 +181,10 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
                 </button>
               ))}
             </div>
-            <input
-              type="number"
+            <DurationInput
+              id="create-duration"
               value={durationMinutes}
-              onChange={(e) => setDurationMinutes(parseInt(e.target.value) || 60)}
-              min={1}
-              max={480}
+              onChange={setDurationMinutes}
               className={`mt-2 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-500 ${inputClass}`}
             />
           </div>
@@ -222,7 +229,7 @@ const CreateTaskModal = ({ theme, onClose, onCreate, defaultTime }: CreateTaskMo
             </button>
             <button
               type="submit"
-              className="flex-1 rounded-lg bg-accent-500 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-600 disabled:opacity-50"
+              className="flex-1 rounded-lg bg-accent-700 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-800 disabled:opacity-50"
               disabled={!title.trim() || isSubmitting}
             >
               {isSubmitting ? 'Creating...' : 'Create Task'}

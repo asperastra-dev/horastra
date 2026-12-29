@@ -1,6 +1,7 @@
 """
 AI Command Schemas - strict JSON contract for LLM-generated responses.
 """
+import re
 from datetime import date, datetime, time
 from enum import Enum
 from typing import Annotated, List, Literal, Optional
@@ -60,23 +61,49 @@ def _clean_text(value):
     return None if value in ("", "null", "none") else value
 
 
+def _clean_minutes(value):
+    """Words instead of a number must not make the rest of the answer useless."""
+    return int(value) if re.fullmatch(r"\d{1,3}", str(value).strip()) else None
+
+
 CleanText = Annotated[Optional[str], BeforeValidator(_clean_text)]
 PartOfDay = Annotated[Optional[Literal["morning", "afternoon", "evening"]], BeforeValidator(_clean_text)]
 ClockTime = Annotated[Optional[time], BeforeValidator(_clean_text)]
+# Place of a task in the list given to the model. Small models write its title now and then
+ListNumber = int | str | None
 
 
 class TimeWish(BaseModel):
     """What the user said about the time of one task, in their own words."""
 
-    n: int
+    n: ListNumber = None
     clock_words: CleanText = None
     day_words: CleanText = None
     part_words: CleanText = None
     part_of_day: PartOfDay = None
 
 
+class FoundMove(BaseModel):
+    """What the user said about the clock time of a task that moves to another day."""
+
+    n: ListNumber = None
+    day_words: CleanText = None
+    clock_words: CleanText = None
+    part_words: CleanText = None
+    shift_words: CleanText = None
+    shift_minutes: Annotated[Optional[int], BeforeValidator(_clean_text)] = None
+
+
+class FoundMoves(BaseModel):
+    tasks: List[FoundMove]
+
+
 class FoundWishes(BaseModel):
     later_start_words: CleanText = None
+    spread_words: CleanText = None
+    order_words: CleanText = None
+    break_words: CleanText = None
+    break_minutes: Annotated[Optional[int], BeforeValidator(_clean_minutes)] = None
     tasks: List[TimeWish]
 
 

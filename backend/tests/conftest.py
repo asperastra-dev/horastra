@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api import data_transfer
 from app.db.database import Base, get_db
 from app.main import app
 
@@ -35,6 +36,13 @@ def key_storage():
     keyring.set_keyring(storage)
     yield storage
     keyring.set_keyring(original)
+
+
+@pytest.fixture(autouse=True)
+def backup_dir(tmp_path, monkeypatch):
+    """Imports in tests leave no files next to the real data."""
+    monkeypatch.setattr(data_transfer, "BACKUP_DIR", tmp_path / "backups")
+    return tmp_path / "backups"
 
 
 @pytest.fixture

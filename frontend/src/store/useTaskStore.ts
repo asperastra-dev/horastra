@@ -7,6 +7,7 @@ import { useToastStore } from './useToastStore'
 interface TaskStore {
   tasks: Task[]
   isLoading: boolean
+  isOutOfDate: boolean // The last load failed
   error: string | null
 
   // Computed getters
@@ -36,6 +37,7 @@ const warnAboutLimits = (task: Task, before?: Task) => {
 export const useTaskStore = create<TaskStore>((set, get) => ({
   tasks: [],
   isLoading: false,
+  isOutOfDate: false,
   error: null,
 
   // Computed getters
@@ -48,9 +50,9 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     set({ isLoading: true, error: null })
     try {
       const tasks = await tasksApi.getTasks(status)
-      set({ tasks, isLoading: false })
+      set({ tasks, isLoading: false, isOutOfDate: false })
     } catch (error) {
-      set({ error: (error as Error).message, isLoading: false })
+      set({ isOutOfDate: true, error: (error as Error).message, isLoading: false })
     }
   },
 

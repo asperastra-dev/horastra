@@ -1,11 +1,17 @@
 from sqlalchemy import Boolean, Column, Date, Integer, String, Time, JSON, DateTime
-from datetime import time, datetime
+from datetime import date, datetime, time, timedelta
 from app.db.database import Base
 
 DEFAULT_DAILY_TASK_HOURS = 5
 DEFAULT_REMINDER_MINUTES = 10
 REMINDERS_OFF = -1
 MAX_REMINDER_MINUTES = 7 * 24 * 60
+
+
+def get_working_hours(day: date, opening: time, closing: time) -> tuple[datetime, datetime]:
+    """When work starts and ends on the day. An end at 00:00 is the end of that day."""
+    last_day = day + timedelta(days=1) if closing == time.min else day
+    return datetime.combine(day, opening), datetime.combine(last_day, closing)
 
 
 class Settings(Base):

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from app.db.database import get_db
 from app.models.task import Task, TaskStatus as TaskStatusModel
 from app.schemas.task import TaskCreate, TaskUpdate, TaskResponse, TaskStatus
+from app.services.schedule_lock import one_at_a_time
 
 router = APIRouter()
 DATETIME_FORMAT = '%Y-%m-%d %H:%M:%S'
@@ -26,6 +27,7 @@ def format_task_response(task: Task) -> dict:
         "deadline": task.deadline,
         "reminder_minutes": task.reminder_minutes,
         "recurring_template_id": task.recurring_template_id,
+        "import_key": task.import_key,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
     }
@@ -66,6 +68,14 @@ def find_overlapping_task(
     return query.order_by(Task.start_time).first()
 
 
+def check_order(start_time: Optional[datetime], end_time: Optional[datetime]) -> None:
+    if start_time and end_time and end_time <= start_time:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The task must end after it starts"
+        )
+
+
 def validate_schedule_slot(
     db: Session,
     start_time: Optional[datetime],
@@ -79,11 +89,7 @@ def validate_schedule_slot(
             detail="Choose when the task starts and ends"
         )
 
-    if end_time <= start_time:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The task must end after it starts"
-        )
+    check_order(start_time, end_time)
 
     overlapping_task = find_overlapping_task(
         db,
@@ -129,6 +135,7 @@ def get_task(task_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
+@one_at_a_time
 def create_task(task_data: TaskCreate, db: Session = Depends(get_db)):
     """Create a new task"""
     start_time = parse_datetime_value(task_data.start_time, "start_time")
@@ -138,8 +145,12 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db)):
     if task_status == "backlog":
         start_time = None
         end_time = None
-    elif task_status == "scheduled":
-        validate_schedule_slot(db, start_time, end_time)
+    else:
+        check_order(start_time, end_time)
+        if start_time and end_time:
+            end_time = start_time + timedelta(minutes=task_data.duration_minutes)
+        if task_status == "scheduled":
+            validate_schedule_slot(db, start_time, end_time)
     
     # Create new task from Pydantic schema
     task = Task(
@@ -153,6 +164,7 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db)):
         not_before=task_data.not_before,
         deadline=task_data.deadline,
         reminder_minutes=task_data.reminder_minutes,
+        import_key=task_data.import_key,
     )
     
     db.add(task)
@@ -162,6 +174,7 @@ def create_task(task_data: TaskCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/{task_id}", response_model=TaskResponse)
+@one_at_a_time
 def update_task(
     task_id: int,
     task_data: TaskUpdate,
@@ -203,6 +216,16 @@ def update_task(
         next_start_time = update_data.get("start_time", task.start_time)
         next_end_time = update_data.get("end_time", task.end_time)
 
+        # The calendar shows the end and the limit per day counts the duration, so both must agree
+        if "start_time" in update_data or "end_time" in update_data:
+            check_order(next_start_time, next_end_time)
+        if next_start_time and next_end_time and next_end_time > next_start_time:
+            if "start_time" in update_data or "duration_minutes" in update_data:
+                next_end_time = next_start_time + timedelta(minutes=next_duration)
+                update_data["end_time"] = next_end_time
+            elif "end_time" in update_data:
+                length = next_end_time - next_start_time
+                update_data["duration_minutes"] = max(1, round(length.total_seconds() / 60))
         if next_status == "scheduled":
             validate_schedule_slot(
                 db,

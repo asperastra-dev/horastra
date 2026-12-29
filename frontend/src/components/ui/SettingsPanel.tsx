@@ -10,9 +10,12 @@ import { ImportModal } from '../settings/ImportModal'
 import { RecurringTaskModal } from '../settings/RecurringTaskModal'
 import { RecurringTasksPanel } from '../settings/RecurringTasksPanel'
 import WorkingHoursSettings from '../settings/WorkingHoursSettings'
+import type { ExportFile } from '../../api/dataTransfer'
 import { RecurringTemplate } from '../../services/recurringTemplateService'
+import { useAIStore } from '../../store/useAIStore'
 import { useCalendarStore } from '../../store/useCalendarStore'
 import { useTaskStore } from '../../store/useTaskStore'
+import { useToastStore } from '../../store/useToastStore'
 
 const SECTIONS = ['General', 'Working hours', 'Recurring tasks', 'AI model', 'AI memory', 'Data'] as const
 type Section = (typeof SECTIONS)[number]
@@ -38,7 +41,9 @@ const SettingsPanel = ({ theme, onClose }: SettingsPanelProps) => {
     window.dispatchEvent(new CustomEvent('recurring-tasks-updated')) // Reloads the calendar
   }
 
-  const handleImported = () => {
+  const handleImported = (file: ExportFile) => {
+    useAIStore.getState().forgetUndo()
+    if (file.backlog || file.scheduled || file.recurring) useToastStore.getState().forgetActions()
     fetchTasks()
     fetchSettings()
     refreshRecurring()
@@ -125,12 +130,10 @@ const SettingsPanel = ({ theme, onClose }: SettingsPanelProps) => {
         onSuccess={refreshRecurring}
       />
       <ExportModal isOpen={openModal === 'export'} onClose={() => setOpenModal(null)} theme={theme} />
-      <ImportModal
-        isOpen={openModal === 'import'}
-        onClose={() => setOpenModal(null)}
-        theme={theme}
-        onImported={handleImported}
-      />
+      {/* Mounted only while open, so that it never keeps a file from the last time */}
+      {openModal === 'import' && (
+        <ImportModal onClose={() => setOpenModal(null)} theme={theme} onImported={handleImported} />
+      )}
     </>
   )
 }

@@ -55,7 +55,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, theme
 
   return (
     <Backdrop onClose={onClose} className="z-[9999]">
-      <div className={`${bgClass} rounded-2xl shadow-2xl max-w-md w-full border ${borderClass}`}>
+      <div role="dialog" aria-modal="true" aria-label="Export data" className={`${bgClass} rounded-2xl shadow-2xl max-w-md w-full border ${borderClass}`}>
         <div className="p-6">
           <div className="flex items-center justify-between mb-6">
             <h2 className={`text-xl font-bold ${textClass}`}>
@@ -126,7 +126,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, theme
               <button
                 onClick={handleExport}
                 disabled={exporting || !Object.values(exportOptions).some(v => v)}
-                className="flex-1 rounded-lg bg-accent-600 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 rounded-lg bg-accent-700 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-800 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Export
               </button>

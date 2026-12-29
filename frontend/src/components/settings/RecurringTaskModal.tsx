@@ -1,8 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { recurringTemplateService, RecurringTemplate, RecurringTemplateCreate, SavedRecurringTemplate } from '../../services/recurringTemplateService';
+import { getDays, recurringTemplateService, RecurringTemplate, RecurringTemplateCreate, SavedRecurringTemplate } from '../../services/recurringTemplateService';
+import { useCalendarStore } from '../../store/useCalendarStore';
 import { useToastStore } from '../../store/useToastStore';
+import { describeChangedTasks } from '../../utils/changedTasks';
+import DurationInput from '../tasks/DurationInput';
 import ReminderField from '../tasks/ReminderField';
 import Backdrop from '../ui/Backdrop';
+import { ConfirmModal } from '../ui/ConfirmModal';
 
 interface RecurringTaskModalProps {
   isOpen: boolean;
@@ -22,23 +26,26 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [time, setTime] = useState('08:00');
-  const [duration, setDuration] = useState(30);
+  const [duration, setDuration] = useState<number | null>(30);
   const [recurrenceType, setRecurrenceType] = useState<'daily' | 'weekly'>('daily');
   const [selectedDays, setSelectedDays] = useState<number[]>([]);
   const [isFixed, setIsFixed] = useState(false);
   const [reminder, setReminder] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+  const [changedWarning, setChangedWarning] = useState('');
   
   const addToast = useToastStore((state) => state.addToast);
+  const timeFormat = useCalendarStore((state) => state.timeFormat);
 
   useEffect(() => {
+    setChangedWarning('');
     if (template) {
       setTitle(template.title);
       setDescription(template.description || '');
       setTime(template.time);
       setDuration(template.duration_minutes);
       setRecurrenceType(template.recurrence_type as 'daily' | 'weekly');
-      setSelectedDays(template.recurrence_pattern?.days || []);
+      setSelectedDays(getDays(template));
       setIsFixed(template.is_fixed || false);
       setReminder(template.reminder_minutes ?? null);
     } else {
@@ -62,9 +69,12 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    
+    save(false);
+  };
+
+  const save = async (isConfirmed: boolean) => {
     if (!title.trim()) {
       addToast('Please enter a title', 'error');
       return;
@@ -75,20 +85,29 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
       return;
     }
 
+    if (!duration) return;
+
     setLoading(true);
 
     try {
       const data: RecurringTemplateCreate = {
         title: title.trim(),
-        description: description.trim() || undefined,
+        description: description.trim(),
         time,
         duration_minutes: duration,
         recurrence_type: recurrenceType,
         recurrence_pattern: recurrenceType === 'weekly' ? { days: selectedDays } : undefined,
-        is_active: true,
         is_fixed: isFixed,
         reminder_minutes: reminder,
       };
+
+      if (template && !isConfirmed) {
+        const changed = describeChangedTasks(await recurringTemplateService.getChangedTasks(template.id), timeFormat);
+        if (changed) {
+          setChangedWarning(changed);
+          return;
+        }
+      }
 
       let saved: SavedRecurringTemplate;
       if (template) {
@@ -119,7 +138,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
 
   return (
     <Backdrop onClose={onClose}>
-      <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+      <div role="dialog" aria-modal="true" aria-label="Recurring task" className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto">
         <div className="p-6">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">
@@ -178,20 +197,14 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label htmlFor="recurring-duration" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                   Duration (min) *
                 </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
+                <DurationInput
+                  id="recurring-duration"
                   value={duration}
-                  onChange={(e) => {
-                    const val = e.target.value.replace(/\D/g, '')
-                    setDuration(parseInt(val) || 30)
-                  }}
-                  placeholder="30"
-                  className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent-500 focus:border-transparent [color-scheme:dark]"
-                  required
+                  onChange={setDuration}
+                  className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-accent-500 focus:border-transparent [color-scheme:light] dark:[color-scheme:dark]"
                 />
               </div>
             </div>
@@ -207,7 +220,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
                   onClick={() => setRecurrenceType('daily')}
                   className={`flex-1 py-2 px-4 rounded-lg font-medium transition-all ${
                     recurrenceType === 'daily'
-                      ? 'bg-accent-600 text-on-accent'
+                      ? 'bg-accent-700 text-on-accent'
                       : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
                   }`}
                 >
@@ -218,7 +231,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
                   onClick={() => setRecurrenceType('weekly')}
                   className={`flex-1 py-2 px-4 rounded-lg font-medium transition-all ${
                     recurrenceType === 'weekly'
-                      ? 'bg-accent-600 text-on-accent'
+                      ? 'bg-accent-700 text-on-accent'
                       : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
                   }`}
                 >
@@ -241,7 +254,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
                       onClick={() => handleDayToggle(index)}
                       className={`py-2 px-1 rounded-lg text-xs font-medium transition-all ${
                         selectedDays.includes(index)
-                          ? 'bg-accent-600 text-on-accent'
+                          ? 'bg-accent-700 text-on-accent'
                           : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
                       }`}
                     >
@@ -281,7 +294,7 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2 px-4 bg-accent-600 text-on-accent rounded-lg hover:bg-accent-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 py-2 px-4 bg-accent-700 text-on-accent rounded-lg hover:bg-accent-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 disabled={loading}
               >
                 {loading ? 'Saving...' : template ? 'Update' : 'Create'}
@@ -290,6 +303,18 @@ export const RecurringTaskModal: React.FC<RecurringTaskModalProps> = ({
           </form>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={changedWarning !== ''}
+        title="Update Recurring Task?"
+        message={changedWarning}
+        confirmText="Update"
+        onConfirm={() => {
+          setChangedWarning('');
+          save(true);
+        }}
+        onCancel={() => setChangedWarning('')}
+      />
     </Backdrop>
   );
 };

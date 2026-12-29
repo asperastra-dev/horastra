@@ -15,8 +15,9 @@ from app.models.task import Task, TaskStatus
 from app.paths import ENV_FILE_LABEL
 from app.schemas.ai_commands import AIResponseType, SchedulePlan
 from app.services import api_keys, llm, plan_undo
-from app.services.ai_service import AIAgent, AIExecutor, AIValidator
-from app.services.recurring_tasks import GENERATION_DAYS, generate_recurring_tasks
+from app.services.ai_service import AIAgent, AIExecutor, AIValidator, format_end, merge_updates
+from app.services.recurring_tasks import GENERATION_DAYS, generate_recurring_tasks, get_numbers
+from app.services.schedule_lock import one_at_a_time
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +237,8 @@ async def generate_plan(
 
 
 @router.post("/apply", response_model=ApplyResponse)
-async def apply_plan(request: ApplyRequest, db: Session = Depends(get_db)):
+@one_at_a_time
+def apply_plan(request: ApplyRequest, db: Session = Depends(get_db)):
     """
     Apply a validated AI plan to the database.
 
@@ -244,6 +246,7 @@ async def apply_plan(request: ApplyRequest, db: Session = Depends(get_db)):
     """
     try:
         plan = SchedulePlan.model_validate(request.plan)
+        merge_updates(plan)
 
         if plan.response_type != AIResponseType.PLAN:
             raise ValueError("Only response_type='plan' can be applied")
@@ -266,6 +269,7 @@ async def apply_plan(request: ApplyRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/undo", status_code=204)
+@one_at_a_time
 def undo_plan(request: UndoRequest, db: Session = Depends(get_db)):
     """Put everything back as it was before the plan was applied."""
     try:
@@ -295,7 +299,7 @@ def _build_context(db: Session, request: PlanRequest) -> dict:
 
     settings = db.query(Settings).first()
     work_start_time = settings.work_start_time.strftime("%H:%M") if settings else "09:00"
-    work_end_time = settings.work_end_time.strftime("%H:%M") if settings else "23:00"
+    work_end_time = format_end(settings.work_end_time) if settings else "23:00"
     weekend_days = settings.weekend_days if settings and settings.weekend_days is not None else []
 
     context = {
@@ -335,11 +339,9 @@ def _build_context(db: Session, request: PlanRequest) -> dict:
             return ["Daily"]
 
         if template.recurrence_type == "weekly":
-            pattern = template.recurrence_pattern or {}
-            indexes = pattern.get("days", [])
             return [
                 WEEKDAY_NAMES[index]
-                for index in indexes
+                for index in get_numbers(template, "days")
                 if isinstance(index, int) and 0 <= index < len(WEEKDAY_NAMES)
             ]
 

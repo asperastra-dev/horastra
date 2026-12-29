@@ -1,3 +1,9 @@
+from datetime import time
+
+import pytest
+
+from app.models.settings import Settings
+
 from .helpers import at, create_task, create_template, day, get_week
 
 
@@ -75,6 +81,30 @@ def test_deleting_template_keeps_today(client):
     assert [t["start_time"][:10] for t in get_week(client, day(0))] == [day(0).isoformat()]
 
 
+def test_changed_tasks_are_named_before_a_deletion(client):
+    template = create_template(client)
+    path = f"/api/recurring-templates/{template['id']}"
+    today, moved, renamed, done, *_ = get_week(client, day(0))
+    assert client.get(f"{path}/changed-tasks").json() == []
+
+    new_time = {"start_time": f"{at(1, 12)}", "end_time": f"{at(1, 13)}"}
+    client.put(f"/api/tasks/{moved['id']}", json=new_time)
+    client.put(f"/api/tasks/{renamed['id']}", json={"title": "Gym with Sam"})
+    client.put(f"/api/tasks/{done['id']}", json={"title": "Ran", "status": "done"})
+    client.put(f"/api/tasks/{today['id']}", json={"title": "Stays"})  # Today is never deleted
+    changed = client.get(f"{path}/changed-tasks").json()
+    assert [(t["title"], t["start_time"]) for t in changed] == [("Gym", f"{at(1, 12)}"), ("Gym with Sam", f"{at(2, 10)}")]
+
+    client.post(f"{path}/toggle")
+    left = {task["id"] for task in client.get("/api/tasks/").json()}
+    assert not left & {task["id"] for task in changed}
+    assert client.get(f"{path}/changed-tasks").json() == []
+
+
+def test_changed_tasks_of_a_missing_template(client):
+    assert client.get("/api/recurring-templates/99/changed-tasks").status_code == 404
+
+
 def test_settings_left_out_are_kept(client):
     settings = client.get("/api/settings/").json()
     assert (settings["daily_task_hours"], settings["is_set_up"]) == (5, False)
@@ -88,3 +118,33 @@ def test_task_until_midnight_stays_in_its_week(client):
     monday = 7 - day(0).weekday()
     create_task(client, "Exact", at(monday - 1, 23), 60)
     assert get_week(client, day(monday)) == []
+
+
+@pytest.mark.parametrize("start, end, expected", [
+    ("09:00", "17:30", 200), ("09:00", "00:00", 200), ("17:00", "09:00", 400), ("09:00", "09:00", 400),
+])
+def test_working_hours_end_after_they_start(client, start, end, expected):
+    hours = {"work_start_time": start, "work_end_time": end}
+    assert client.put("/api/settings/", json=hours).status_code == expected
+
+
+def test_wrong_hours_of_an_older_version_do_not_block_other_settings(client, db):
+    db.add(Settings(id=1, work_start_time=time(17, 0), work_end_time=time(9, 0)))
+    db.commit()
+    hours = {"work_start_time": "17:00", "work_end_time": "09:00"}
+    assert client.put("/api/settings/", json={**hours, "stays_in_tray": False}).status_code == 200
+
+
+def test_editing_a_paused_template_keeps_the_pause(client):
+    template = create_template(client, description="Take water")
+    client.post(f"/api/recurring-templates/{template['id']}/toggle")
+    client.put(f"/api/recurring-templates/{template['id']}", json={"title": "Run", "description": ""})
+    [saved] = client.get("/api/recurring-templates/").json()
+    assert (saved["title"], saved["description"], saved["is_active"]) == ("Run", "", False)
+
+
+def test_template_needs_a_real_title(client):
+    template = create_template(client, title="  Gym ")
+    assert template["title"] == "Gym"
+    path = f"/api/recurring-templates/{template['id']}"
+    assert client.put(path, json={"title": "   "}).status_code == 422

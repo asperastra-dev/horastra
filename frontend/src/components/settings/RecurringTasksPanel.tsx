@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { recurringTemplateService, RecurringTemplate } from '../../services/recurringTemplateService';
+import { getDays, recurringTemplateService, RecurringTemplate } from '../../services/recurringTemplateService';
+import { useCalendarStore } from '../../store/useCalendarStore';
 import { useToastStore } from '../../store/useToastStore';
+import { describeChangedTasks } from '../../utils/changedTasks';
+import { formatTimeOfDay } from '../../utils/date';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import ContextMenu from '../ui/ContextMenu';
 
@@ -11,10 +14,7 @@ interface RecurringTasksPanelProps {
 export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpenModal }) => {
   const [templates, setTemplates] = useState<RecurringTemplate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; template: RecurringTemplate | null }>({
-    isOpen: false,
-    template: null,
-  });
+  const [confirm, setConfirm] = useState<{ action: 'pause' | 'delete'; template: RecurringTemplate; changed: string } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ isOpen: boolean; x: number; y: number; template: RecurringTemplate | null }>({
     isOpen: false,
     x: 0,
@@ -22,6 +22,7 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
     template: null,
   });
   const addToast = useToastStore((state) => state.addToast);
+  const timeFormat = useCalendarStore((state) => state.timeFormat);
 
   const loadTemplates = async () => {
     try {
@@ -41,6 +42,25 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
   const handleContextMenu = (e: React.MouseEvent, template: RecurringTemplate) => {
     e.preventDefault();
     setContextMenu({ isOpen: true, x: e.clientX, y: e.clientY, template });
+  };
+
+  /** Pausing asks only if it deletes tasks that the user has changed. */
+  const askFirst = async (action: 'pause' | 'delete', template: RecurringTemplate) => {
+    try {
+      const changed = describeChangedTasks(await recurringTemplateService.getChangedTasks(template.id), timeFormat);
+      if (action === 'pause' && !changed) await handleToggle(template.id);
+      else setConfirm({ action, template, changed });
+    } catch (error) {
+      console.error('Failed to load the changed tasks:', error);
+      addToast(`Failed to ${action} task`, 'error');
+    }
+  };
+
+  const handleConfirm = async () => {
+    if (!confirm) return;
+    setConfirm(null);
+    if (confirm.action === 'pause') await handleToggle(confirm.template.id);
+    else await handleDelete(confirm.template.id);
   };
 
   const handleToggle = async (id: number) => {
@@ -63,19 +83,19 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
       // Refresh calendar to remove deleted tasks
       window.dispatchEvent(new CustomEvent('recurring-tasks-updated'));
       addToast('Recurring task deleted', 'success');
-      setDeleteConfirm({ isOpen: false, template: null });
     } catch (error) {
       console.error('Failed to delete template:', error);
       addToast('Failed to delete task', 'error');
     }
   };
 
-  const formatRecurrenceType = (type: string, pattern?: RecurringTemplate['recurrence_pattern']) => {
+  const formatRecurrenceType = (template: RecurringTemplate) => {
+    const type = template.recurrence_type;
     if (type === 'daily') return 'Every day';
-    if (type === 'weekly' && pattern?.days) {
+    if (type === 'weekly') {
       const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      const days = pattern.days.map((d: number) => dayNames[d]).join(', ');
-      return `Weekly: ${days}`;
+      const days = getDays(template).map((d) => dayNames[d]).join(', ');
+      return `Weekly: ${days || 'no days chosen'}`;
     }
     return type.charAt(0).toUpperCase() + type.slice(1);
   };
@@ -130,10 +150,10 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
                   </div>
                   <div className="flex items-center gap-2 mt-1.5">
                     <span className="text-xs text-slate-900 dark:text-white font-medium bg-slate-200 dark:bg-slate-700 px-2 py-0.5 rounded">
-                      {template.time}
+                      {formatTimeOfDay(template.time, timeFormat)}
                     </span>
                     <span className="text-xs text-slate-600 dark:text-slate-400">
-                      {formatRecurrenceType(template.recurrence_type, template.recurrence_pattern)}
+                      {formatRecurrenceType(template)}
                     </span>
                     <span className="text-xs text-slate-600 dark:text-slate-400">•</span>
                     <span className="text-xs text-slate-600 dark:text-slate-400">
@@ -158,12 +178,15 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
           <ContextMenu
             x={contextMenu.x}
             y={contextMenu.y}
+            onClose={() => setContextMenu({ ...contextMenu, isOpen: false })}
             theme={document.documentElement.classList.contains('dark') ? 'dark' : 'light'}
             items={[
               {
-                label: contextMenu.template?.is_active ? 'Pause' : 'Resume',
+                label: contextMenu.template?.is_active ? 'Pause from tomorrow' : 'Resume',
                 action: () => {
-                  if (contextMenu.template) handleToggle(contextMenu.template.id);
+                  const { template } = contextMenu;
+                  if (template?.is_active) askFirst('pause', template);
+                  else if (template) handleToggle(template.id);
                   setContextMenu({ ...contextMenu, isOpen: false });
                 },
               },
@@ -177,9 +200,7 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
               {
                 label: 'Delete',
                 action: () => {
-                  if (contextMenu.template) {
-                    setDeleteConfirm({ isOpen: true, template: contextMenu.template });
-                  }
+                  if (contextMenu.template) askFirst('delete', contextMenu.template);
                   setContextMenu({ ...contextMenu, isOpen: false });
                 },
               },
@@ -189,14 +210,18 @@ export const RecurringTasksPanel: React.FC<RecurringTasksPanelProps> = ({ onOpen
       )}
 
       <ConfirmModal
-        isOpen={deleteConfirm.isOpen}
-        title="Delete Recurring Task?"
-        message={`Are you sure you want to delete "${deleteConfirm.template?.title}"? This action cannot be undone.`}
-        confirmText="Delete"
+        isOpen={confirm !== null}
+        title={confirm?.action === 'pause' ? 'Pause Recurring Task?' : 'Delete Recurring Task?'}
+        message={[
+          confirm?.action === 'delete' &&
+            `Are you sure you want to delete "${confirm.template.title}"? This action cannot be undone.`,
+          confirm?.changed,
+        ].filter(Boolean).join('\n\n')}
+        confirmText={confirm?.action === 'pause' ? 'Pause' : 'Delete'}
         cancelText="Cancel"
         type="danger"
-        onConfirm={() => deleteConfirm.template && handleDelete(deleteConfirm.template.id)}
-        onCancel={() => setDeleteConfirm({ isOpen: false, template: null })}
+        onConfirm={handleConfirm}
+        onCancel={() => setConfirm(null)}
       />
     </div>
   );

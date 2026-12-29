@@ -23,6 +23,12 @@ export interface RecurringTemplate {
   updated_at: string;
 }
 
+/** The weekdays of a weekly task, 0=Monday. Versions before 0.1.3 could import wrong ones. */
+export const getDays = ({ recurrence_pattern: pattern }: RecurringTemplate): number[] => {
+  const days = Array.isArray(pattern?.days) ? pattern.days : [];
+  return [0, 1, 2, 3, 4, 5, 6].filter((day) => days.includes(day));
+};
+
 export interface SavedRecurringTemplate extends RecurringTemplate {
   conflict_dates: string[]; // Upcoming days skipped because the slot is taken
 }
@@ -51,6 +57,13 @@ export interface RecurringTemplateUpdate {
   is_fixed?: boolean;
 }
 
+/** A coming task that the user has changed in the calendar. */
+export interface ChangedTask {
+  id: number;
+  title: string;
+  start_time: string;
+}
+
 export const recurringTemplateService = {
   getAll: () => apiFetch<RecurringTemplate[]>(`${PATH}/`),
 
@@ -61,6 +74,9 @@ export const recurringTemplateService = {
     apiFetch<SavedRecurringTemplate>(`${PATH}/${id}`, withBody('PUT', data)),
 
   delete: (id: number) => apiFetch<null>(`${PATH}/${id}`, { method: 'DELETE' }),
+
+  /** An edit, a pause or a deletion deletes these too. */
+  getChangedTasks: (id: number) => apiFetch<ChangedTask[]>(`${PATH}/${id}/changed-tasks`),
 
   // Toggle active status
   toggle: (id: number) =>

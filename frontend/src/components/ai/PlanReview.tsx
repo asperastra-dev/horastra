@@ -1,7 +1,8 @@
+import { useCalendarStore } from '../../store/useCalendarStore'
 import { useTaskStore } from '../../store/useTaskStore'
 import { AITurn } from '../../store/useAIStore'
 import { AIPlanAction, AIReminder } from '../../types/ai'
-import { formatDateLimits } from '../../utils/date'
+import { formatClock, formatDateLimits, formatTimeOfDay } from '../../utils/date'
 import { getPlannedStarts } from '../../utils/planPreview'
 import { formatReminder } from '../../utils/reminders'
 
@@ -15,18 +16,6 @@ type PlanReviewProps = {
   onUndo: (undoId: string) => void
 }
 
-const formatDateTime = (value?: string | null): string => {
-  if (!value) return ''
-  return new Date(value).toLocaleString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  })
-}
-
 const formatReminderChange = (reminder: AIReminder): string =>
   `reminder ${reminder === 'usual' ? 'as usual' : formatReminder(reminder).toLowerCase()}`
 
@@ -37,7 +26,14 @@ const smallButton =
 const PlanReview = ({ turn, isLatest, isBusy, onToggle, onApply, onRegenerate, onUndo }: PlanReviewProps) => {
   const { plan, selected, status, undoId } = turn
   const tasks = useTaskStore((state) => state.tasks)
+  const timeFormat = useCalendarStore((state) => state.timeFormat)
   const canApply = isLatest && status === 'open'
+
+  const formatDateTime = (value: string): string => {
+    const date = new Date(value)
+    const day = date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+    return `${day}, ${formatClock(date, timeFormat)}`
+  }
 
   const tasksById = new Map(tasks.map((task) => [task.id, task]))
 
@@ -107,7 +103,7 @@ const PlanReview = ({ turn, isLatest, isBusy, onToggle, onApply, onRegenerate, o
       case 'create_recurring':
         return {
           color: 'text-purple-600 dark:text-purple-400',
-          text: `Create recurring "${action.template.title}" at ${action.template.time} (${action.template.duration_minutes} min) on ${action.template.days.join(', ')}${
+          text: `Create recurring "${action.template.title}" at ${formatTimeOfDay(action.template.time, timeFormat)} (${action.template.duration_minutes} min) on ${action.template.days.join(', ')}${
             action.template.reminder_minutes != null
               ? `, ${formatReminderChange(action.template.reminder_minutes)}`
               : ''

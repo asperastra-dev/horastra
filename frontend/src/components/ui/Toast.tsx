@@ -4,10 +4,16 @@ import { useToastStore } from '../../store/useToastStore';
 
 export type ToastType = 'success' | 'error' | 'info';
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 interface ToastProps {
   id: string;
   message: string; // Lines after the first one are details
   type: ToastType;
+  action?: ToastAction;
 }
 
 // Problems need more time to read than "Saved"
@@ -17,9 +23,10 @@ const LOOKS = {
   info: { Icon: Info, color: 'text-accent-600 dark:text-accent-400', duration: 6000 },
 };
 
-const Toast: React.FC<ToastProps> = ({ id, message, type }) => {
+const Toast: React.FC<ToastProps> = ({ id, message, type, action }) => {
   const removeToast = useToastStore((state) => state.removeToast);
-  const { Icon, color, duration } = LOOKS[type];
+  const { Icon, color } = LOOKS[type];
+  const duration = action ? 8000 : LOOKS[type].duration;
   const [title, ...details] = message.split('\n');
 
   useEffect(() => {
@@ -34,11 +41,22 @@ const Toast: React.FC<ToastProps> = ({ id, message, type }) => {
     >
       <Icon className={`h-5 w-5 shrink-0 ${color}`} aria-hidden="true" />
       <div className="min-w-0 flex-1 break-words">
-        <p className="font-medium">{title}</p>
+        <p className="line-clamp-3 font-medium">{title}</p>
         {details.map((line) => (
           <p key={line} className="mt-0.5 text-slate-600 dark:text-slate-400">{line}</p>
         ))}
       </div>
+      {action && (
+        <button
+          onClick={() => {
+            removeToast(id);
+            action.run();
+          }}
+          className="shrink-0 font-semibold underline"
+        >
+          {action.label}
+        </button>
+      )}
       <button
         onClick={() => removeToast(id)}
         aria-label="Close"

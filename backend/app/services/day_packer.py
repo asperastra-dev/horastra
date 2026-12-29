@@ -1,9 +1,9 @@
 """Puts the tasks of a plan close together, one day after another."""
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
-BREAK = timedelta(minutes=15)
+BREAK_MINUTES = 15
 MAX_DAYS_AHEAD = 60
 PARTS_OF_DAY = {
     "morning": (time(0, 0), time(12, 0)),
@@ -44,6 +44,9 @@ class DayPacker:
         starts_later: bool = False,
         earliest_time: Optional[time] = None,
         latest_time: Optional[time] = None,
+        pause_minutes: int = BREAK_MINUTES,
+        most_per_day: Optional[int] = None,
+        placed: Optional[Dict[date, int]] = None,
     ):
         self.busy = busy
         self.get_hours = get_hours
@@ -54,6 +57,9 @@ class DayPacker:
         self.starts_later = starts_later  # Than today, so the first day of the plan stays
         self.earliest_time = earliest_time
         self.latest_time = latest_time
+        self.pause = timedelta(minutes=pause_minutes)
+        self.most_per_day = most_per_day  # Tasks of this plan
+        self.placed = placed or {}  # Tasks of this plan at times that stay, by day
 
     def pack(self, tasks: List[FlexibleTask]) -> List[datetime]:
         """New starts in the order of the given tasks. A task without room keeps its start."""
@@ -70,6 +76,7 @@ class DayPacker:
     def _place(self, tasks: List[FlexibleTask], order: List[int]) -> tuple[List[datetime], bool]:
         busy = list(self.busy)
         used = {}
+        placed = dict(self.placed)
         starts = [task.start for task in tasks]
         first_day = self.now.date()
         if self.starts_later:
@@ -92,6 +99,8 @@ class DayPacker:
                     # A task longer than the limit gets a day of its own
                     if minutes and minutes + task.minutes > self.daily_minutes:
                         continue
+                    if self.most_per_day and placed.get(day, 0) >= self.most_per_day:
+                        continue
                 start = self._find_start(day, length, task.part_of_day or task.usual_part, busy)
                 if start is None and not task.part_of_day:
                     start = self._find_start(day, length, None, busy)
@@ -102,6 +111,7 @@ class DayPacker:
                 break
             start = starts[index]
             busy.append(Busy(start, start + length))
+            placed[start.date()] = placed.get(start.date(), 0) + 1
             misses_deadline |= bool(task.deadline and start.date() > task.deadline)
         return starts, misses_deadline
 
@@ -120,7 +130,7 @@ class DayPacker:
                 start, latest = max(start, begin), min(latest, end)
 
         for item in sorted(busy, key=lambda item: item.start):
-            pause = BREAK if item.needs_break else timedelta(0)
+            pause = self.pause if item.needs_break else timedelta(0)
             if item.start - pause < start + length and item.end + pause > start:
                 start = item.end + pause
         return start if start <= latest else None
